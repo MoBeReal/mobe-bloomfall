@@ -115,11 +115,18 @@ jobs:
         with:
           merge-multiple: true
 
+      # Only adds files to a release that is already there. Changing the release itself was refused
+      # for v0.1.1, probably because the workflow on main had changed since the tag.
       - name: Publish the release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            Bloomfall-${{ github.ref_name }}-windows-x64.exe
-            Bloomfall-${{ github.ref_name }}-android.apk
-          fail_on_unmatched_files: true
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          files=("Bloomfall-$TAG-windows-x64.exe" "Bloomfall-$TAG-android.apk")
+          ls -l "${files[@]}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" --verify-tag --title "$TAG" --generate-notes
+          fi
