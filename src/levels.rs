@@ -754,6 +754,42 @@ const fn tr(name: &'static str, on: usize, g: usize, drops: i32, goal: Goal, n: 
     Trial { name, on, g, drops, goal, n, no_snail, text }
 }
 
+/// A daily garden with a friend's score to beat. It travels as 14 letters: "c", the day (5, base 36), the score (6)
+/// and a check (2). `web/core.js` reads and writes the same.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Dare {
+    pub day: i64,
+    pub score: i64,
+}
+impl Dare {
+    fn seal(s: &str) -> i64 {
+        s.bytes().fold(7, |h, c| (h * 31 + c as i64) % 1296)
+    }
+    fn base36(mut n: i64, wide: usize) -> String {
+        let mut out = vec![b'0'; wide];
+        for c in out.iter_mut().rev() {
+            *c = b"0123456789abcdefghijklmnopqrstuvwxyz"[(n % 36) as usize];
+            n /= 36;
+        }
+        String::from_utf8(out).unwrap()
+    }
+    pub fn code(self) -> String {
+        let s = format!("c{}{}", Dare::base36(self.day, 5), Dare::base36(self.score, 6));
+        let end = Dare::base36(Dare::seal(&s), 2);
+        s + &end
+    }
+    pub fn read(s: &str) -> Option<Dare> {
+        let s: String = s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
+        if s.len() != 14 || !s.starts_with('c') || Dare::base36(Dare::seal(&s[..12]), 2) != s[12..] {
+            return None;
+        }
+        let n = |a: usize, b: usize| i64::from_str_radix(&s[a..b], 36).ok();
+        let (day, score) = (n(1, 6)?, n(6, 12)?);
+        let (m, d) = (day / 100 % 100, day % 100);
+        ((20250001..21000000).contains(&day) && (1..13).contains(&m) && (1..32).contains(&d) && (1..100_000_000).contains(&score)).then_some(Dare { day, score })
+    }
+}
+
 /// One last level for each garden: a gardener in a cage of brambles that has to be knocked open, or Jinx the
 /// magpie, who flies about with the garden key and has to be hit.
 #[derive(Clone, Copy, Debug)]
@@ -942,6 +978,7 @@ pub struct Level {
     pub wild: i64,
     pub trial: Option<Trial>,
     pub boss: Option<&'static Finale>,
+    pub dare: Option<Dare>,
     pub mine: bool,
     /// Made by the player, and not the example garden.
     pub own: bool,
@@ -951,11 +988,14 @@ pub struct Level {
 impl Level {
     pub fn stock(i: usize) -> Level {
         let l = &LEVELS[i];
-        Level { name: l.name.into(), world: l.world, coral: l.coral, points: l.points, frost: l.frost, share: 0., daily: None, wild: 0, trial: None, boss: None, mine: false, own: false, layout: Layout::Stock(i) }
+        Level { name: l.name.into(), world: l.world, coral: l.coral, points: l.points, frost: l.frost, share: 0., daily: None, wild: 0, trial: None, boss: None, dare: None, mine: false, own: false, layout: Layout::Stock(i) }
     }
     pub fn trial(k: usize) -> Level {
         let t = TRIALS[k];
         Level { name: t.name.into(), trial: Some(t), ..Level::stock(t.on) }
+    }
+    pub fn dare(q: Dare) -> Level {
+        Level { dare: Some(q), ..Level::daily(q.day, None) }
     }
     pub fn finale(k: usize) -> Level {
         let f = &FINALES[k];
@@ -973,7 +1013,7 @@ impl Level {
             (_, true, false) => 0.17,
             _ => 0.215,
         };
-        Level { name, world, coral: 18, points: 130000, frost: if rich && world == 5 { 0.12 } else { 0. }, share, daily: Some(seed), wild: 0, trial: None, boss: None, mine: false, own: false, layout: Layout::Daily { seed, at } }
+        Level { name, world, coral: 18, points: 130000, frost: if rich && world == 5 { 0.12 } else { 0. }, share, daily: Some(seed), wild: 0, trial: None, boss: None, dare: None, mine: false, own: false, layout: Layout::Daily { seed, at } }
     }
     /// One stop on an endless run: denser and frostier the further you get.
     pub fn wild(seed: i64, n: i64) -> Level {
@@ -988,6 +1028,7 @@ impl Level {
             wild: n + 1,
             trial: None,
             boss: None,
+            dare: None,
             mine: false,
             own: false,
             layout: Layout::Wild { seed, n },

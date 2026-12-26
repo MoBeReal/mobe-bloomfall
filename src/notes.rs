@@ -26,7 +26,7 @@ pub static LIST: [Note; 22] = [
     note("spare", "Plenty to spare", "Win with 5 drops left", 1, |e, g| won(e, g, |g| g.drops_left >= 5)),
     note("sweep", "Clean sweep", "Wake every single bud in a garden", 1, |e, g| won(e, g, |g| g.full)),
     note("all", "Full company", "Use the power of all 11 gardeners", 11, |e, _| if let Event::Power { g, .. } = e { Adds::Kind(*g as i64) } else { Adds::Nothing }),
-    note("days", "Early riser", "Finish the daily garden on 5 days", 5, |e, g| match g.level.daily { Some(d) if g.level.wild == 0 && matches!(e, Event::End { .. }) && g.phase == Phase::Won => Adds::Kind(d), _ => Adds::Nothing }),
+    note("days", "Early riser", "Finish the daily garden on 5 days", 5, |e, g| match g.level.daily { Some(d) if g.level.wild == 0 && g.level.dare.is_none() && matches!(e, Event::End { .. }) && g.phase == Phase::Won => Adds::Kind(d), _ => Adds::Nothing }),
     note("wild", "Off the path", "Clear 10 gardens in Endless", 10, |e, g| won(e, g, |g| g.level.wild > 0)),
     note("ride", "Frequent flyer", "Ride 15 clouds", 15, |e, _| yes(matches!(e, Event::Ride { .. }))),
     note("split", "Rainbow maker", "Split 15 drops on crystals", 15, |e, _| yes(matches!(e, Event::Split { .. }))),

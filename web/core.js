@@ -558,6 +558,16 @@ const Core = (() => {
       return g;
     }
   }
-  return { W, H, R, DT, EXTRA_AT, ORIGIN, RIM_Y, POT_HALF, POTS, BUD, LEAF, LEVELS, TRIALS, trialLevel, FINALES, finaleLevel, BOSS_R, START_DROPS, Game, dailyLevel, wildLevel, GIFTS, offer, PICTURES, aimAt, rng };
+  // A challenge is a daily garden with a score to beat, as 14 letters: "c", the day (5, base 36), the score (6), a check (2).
+  const seal = s => [...s].reduce((h, q) => (h * 31 + q.charCodeAt(0)) % 1296, 7).toString(36).padStart(2, '0');
+  const dareCode = (day, score) => { const s = 'c' + day.toString(36).padStart(5, '0') + score.toString(36).padStart(6, '0'); return s + seal(s); };
+  function readDare(s) {
+    s = String(s || '').replace(/[^0-9a-z]/gi, '').toLowerCase(); if (!/^c[0-9a-z]{13}$/.test(s) || seal(s.slice(0, 12)) !== s.slice(12)) return null;
+    const day = parseInt(s.slice(1, 6), 36), score = parseInt(s.slice(6, 12), 36), m = Math.floor(day / 100) % 100, d = day % 100;
+    return day > 20250000 && day < 21000000 && m > 0 && m < 13 && d > 0 && d < 32 && score > 0 && score < 1e8 ? { day, score, code: s } : null;
+  }
+  const dareLevel = code => { const q = readDare(code); return { ...dailyLevel(q.day), dare: q }; };
+
+  return { dareCode, readDare, dareLevel, W, H, R, DT, EXTRA_AT, ORIGIN, RIM_Y, POT_HALF, POTS, BUD, LEAF, LEVELS, TRIALS, trialLevel, FINALES, finaleLevel, BOSS_R, START_DROPS, Game, dailyLevel, wildLevel, GIFTS, offer, PICTURES, aimAt, rng };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

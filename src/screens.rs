@@ -1,7 +1,7 @@
 //! The title page with its shelves, and the cards that come up before, during and after a garden.
 use crate::art::{DROPS, GARDENERS, WORLDS};
 use crate::game::{offer, Game, Gifts, PegKind, Phase, GIFTS};
-use crate::levels::{Goal, Level, FINALES, LEVELS, LEVEL_COUNT, TRIALS};
+use crate::levels::{Dare, Goal, Level, FINALES, LEVELS, LEVEL_COUNT, TRIALS};
 use crate::mine::{Plot, HEART, LEAST};
 use crate::notes;
 use crate::play::{count, fmt, App, Key, Screen, Wish};
@@ -16,7 +16,7 @@ const BEIGE: Ink = rgb(0xecd9bd);
 const DIM: Ink = rgba(0xfff4df, 0.16);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { Menu, Close, Start, Intro(Id), Resume, Edit(usize), Share(usize), ToRemove(usize), Remove(usize), NewRun, CarryOn, Plant(usize), Paste, Copy, Sound, Music, Restart, Pause, Gift(usize) }
+pub enum Act { Menu, Close, Start, Intro(Id), Resume, Edit(usize), Share(usize), ToRemove(usize), Remove(usize), NewRun, CarryOn, Plant(usize), Paste, Copy, Sound, Music, Restart, Pause, Gift(usize), /** type a friend's challenge */ Friend, TakeOn, /** share the score just made */ Send, Result }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Part {
     Title(String), Text(String), /** heavier */ Bold(String), /** the same, with room above */ Lead(String), /** a small piece of advice under a line */ Advice(String),
@@ -30,6 +30,8 @@ impl Dialog {
     pub fn new(parts: Vec<Part>) -> Dialog { Dialog { parts, main: true, crown: None, win: false, age: 0., popped: 0, pick: (0, None), code: String::new(), say: String::new(), typing: false, read_only: false } }
     fn crowned(mut self, f: Face) -> Dialog { self.crown = Some(f); self }
 }
+/// "December 26"
+fn date(d: i64) -> String { format!("{} {}", ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][((d / 100 % 100 - 1).clamp(0, 11)) as usize], d % 100) }
 fn row(b: &[(Act, &str)]) -> Part { Part::Row(b.iter().map(|q| (q.0, q.1.to_string())).collect()) }
 
 #[derive(Default)]
@@ -423,6 +425,11 @@ impl App {
         } else if let Some(t) = l.trial {
             let q = &GARDENERS[t.g];
             d = Dialog::new(vec![title, Part::Big(t.text.into(), 25.), Part::Who(t.g, format!("{} {}. You have {} drops.{}", q.name, q.text, t.drops, if t.no_snail { " The snail has the day off." } else { "" })), start]);
+        } else if let Some(q) = l.dare {
+            let mut p = vec![Part::Title("A friend's challenge".into()), Part::Text(format!("The garden of {}, with {} coral buds. The score to beat:", date(q.day), game.coral_total)), Part::Big(fmt(q.score as f64), 46.)];
+            if pick { p.push(Part::Pick); }
+            p.extend([Part::Power, start]);
+            d = Dialog::new(p); d.pick = (g, None);
         } else if let Id::Mine(s) = id {
             let mut p = vec![title, Part::Text(format!("{} coral buds among {}. They hide somewhere new each time.", game.coral_total, game.pegs.len()))];
             if pick { p.push(Part::Pick); }
@@ -431,12 +438,14 @@ impl App {
         } else {
             if id == Id::Stock(0) && self.store.best(id).is_none() && !self.store.tips.contains_key("aim") { self.show(id, game); return self.begin(); } // the very first game starts right away
             let b = self.store.stars(id);
-            let help = self.store.fails.get(&String::from(id)).copied().unwrap_or(0) >= 2;
+            let help = l.daily.is_none() && self.store.fails.get(&String::from(id)).copied().unwrap_or(0) >= 2;
             if help { game.drops += 2; }
             let mut p = vec![title, Part::Goals([(b & 1 > 0, format!("Bloom all {} coral buds", game.coral_total)), (b & 2 > 0, "Finish with 3 drops to spare".into()), (b & 4 > 0, format!("Score {}", fmt(l.points as f64)))])];
             if help { p.push(Part::Bold("Two extra drops this time. You are close.".into())); }
             if pick { p.push(Part::Pick); }
-            p.extend([Part::Power, start]);
+            p.push(Part::Power);
+            if l.daily.is_some() { p.push(row(&[(Act::Friend, "I have a friend's code")])); }
+            p.push(start);
             d = Dialog::new(p); d.pick = (g, Some(id));
         }
         self.show(id, game); self.open(d);
@@ -464,6 +473,14 @@ impl App {
         let (full, trial, wild, tally, drops) = (g.full, g.trial, g.level.wild > 0, g.tally, g.drops_left as i64);
         let (points, own) = (g.level.points as f64, g.level.daily.is_some() || g.level.mine);
         if !won { self.sound.chime(false); }
+        if let Some(q) = g.level.dare {
+            let by = g.score - q.score;
+            let text = if by == 0 { "The very same score as your friend.".into() } else { format!("{} {} your friend's {}.", fmt(by.abs() as f64), if by > 0 { "more than" } else { "short of" }, fmt(q.score as f64)) };
+            let mut p = vec![Part::Title(match by { 1.. => "You beat them!", 0 => "A perfect tie!", _ => "Not this time" }.into()), Part::Big(fmt(score), 46.), Part::Text(text)];
+            if won { p.push(row(&[(Act::Send, "Send your score back")])); }
+            p.push(row(&[(Act::Menu, "Gardens"), (Act::Intro(self.id), if by > 0 { "Again" } else { "Try again" })]));
+            return self.open(Dialog::new(p).crowned(if by < 0 { Face::Low } else { Face::Glad }));
+        }
         if let (Id::Finale(k), Some(f)) = (self.id, g.level.boss) {
             let next = won && k + 1 < FINALES.len();
             let text = match f.who {
@@ -513,6 +530,7 @@ impl App {
             p.extend(self.opened());
             let s = self.stars;
             p.push(Part::Goals([(s & 1 > 0, "All coral buds bloomed".into()), (s & 2 > 0, "3 drops to spare".into()), (s & 4 > 0, format!("Score {}", fmt(points)))]));
+            if g.level.daily.is_some() { p.push(row(&[(Act::Send, "Challenge a friend")])); }
             let mut b = vec![(Act::Menu, "Gardens"), (Act::Intro(self.id), "Again")];
             let next = matches!(self.id, Id::Stock(_)) && !own;
             if let (Id::Stock(i), true) = (self.id, next) { b.push(if i % 3 == 2 { (Act::Intro(Id::Finale(i / 3)), "To the finale") } else { (Act::Intro(Id::Stock(i + 1)), "Next garden") }); }
@@ -553,12 +571,22 @@ impl App {
         if !blank { d.code = self.store.mine[slot].clone(); }
         self.open(d);
     }
+    /// A code to send, or a line to paste one into: the daily garden with a score to beat.
+    fn dare(&mut self, send: bool) {
+        let (title, say, b, code) = if send {
+            let g = self.g(); let q = Dare { day: g.level.daily.unwrap_or(0), score: g.score };
+            ("Challenge a friend", format!("Send this code to a friend. They play the garden of {} and try to beat your {}. They can enter it under Today.", date(q.day), fmt(q.score as f64)), row(&[(Act::Result, "Back"), (Act::Copy, "Copy")]), q.code())
+        } else { ("A friend's challenge", "Paste the code a friend sent you to play the same garden and beat their score.".into(), row(&[(Act::Intro(Id::Day(day(0))), "Back"), (Act::Paste, "Paste"), (Act::TakeOn, "Take it on")]), String::new()) };
+        let mut d = Dialog::new(vec![Part::Title(title.into()), Part::Text(say), Part::Code, Part::Say, b]);
+        d.typing = !send; d.read_only = send; d.code = code;
+        self.open(d);
+    }
     /// Escape: the harmless way out of a card.
     pub(crate) fn escape(&mut self) {
         let d = self.dialog.as_ref().unwrap();
         let acts = |p: &Part| if let Part::Row(b) = p { b.iter().map(|q| q.0).collect() } else { vec![] };
         let all: Vec<Act> = d.parts.iter().flat_map(acts).collect();
-        let a = if all.contains(&Act::Close) { Act::Close } else if all.contains(&Act::Pause) { Act::Start } else if d.read_only || matches!(all.first(), Some(Act::Remove(_))) { *all.iter().find(|a| matches!(a, Act::Intro(_))).unwrap_or(&Act::Menu) } else { Act::Menu };
+        let a = if all.contains(&Act::Close) { Act::Close } else if all.contains(&Act::Result) { Act::Result } else if all.contains(&Act::Pause) { Act::Start } else if d.read_only || matches!(all.first(), Some(Act::Remove(_))) { *all.iter().find(|a| matches!(a, Act::Intro(_))).unwrap_or(&Act::Menu) } else { Act::Menu };
         self.act(a);
     }
     pub(crate) fn act(&mut self, a: Act) {
@@ -577,6 +605,10 @@ impl App {
             Act::CarryOn => { let Some(r) = self.store.run.clone() else { return }; let id = Id::Wild(r.n); if r.s.is_none() || !self.resume(Resume { id, s: r.s }) { self.intro(id); } }
             Act::Pause => { self.store.resume = None; self.store.keep(); if self.g().level.wild > 0 { self.open_menu(); self.wild_intro(); } else { self.intro(self.id); } }
             Act::Gift(k) => self.take(k),
+            Act::Friend => self.dare(false),
+            Act::Send => self.dare(true),
+            Act::Result => self.result(),
+            Act::TakeOn => { let Some(d) = self.dialog.as_mut() else { return }; match Dare::read(&d.code) { Some(q) => self.intro(Id::Dare(q)), None => d.say = "That is not a challenge code. Check that all of it was copied.".into() } }
             Act::Sound => self.flip(false),
             Act::Music => self.flip(true),
             Act::Paste => self.typed(&Key::Paste),

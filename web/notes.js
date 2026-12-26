@@ -16,7 +16,7 @@ const Notes = (() => {
     { id: 'spare', name: 'Plenty to spare', text: 'Win with 5 drops left', on: won(g => g.dropsLeft >= 5) },
     { id: 'sweep', name: 'Clean sweep', text: 'Wake every single bud in a garden', on: won(g => g.full) },
     { id: 'all', name: 'Full company', text: 'Use the power of all 11 gardeners', n: 11, each: e => e.type === 'power' ? e.g : null },
-    { id: 'days', name: 'Early riser', text: 'Finish the daily garden on 5 days', n: 5, each: (e, g) => e.type === 'end' && g.phase === 'won' && g.level.daily && !g.level.wild ? g.level.daily : null },
+    { id: 'days', name: 'Early riser', text: 'Finish the daily garden on 5 days', n: 5, each: (e, g) => e.type === 'end' && g.phase === 'won' && g.level.daily && !g.level.wild && !g.level.dare ? g.level.daily : null },
     { id: 'wild', name: 'Off the path', text: 'Clear 10 gardens in Endless', n: 10, on: won(g => !!g.level.wild) },
     { id: 'ride', name: 'Frequent flyer', text: 'Ride 15 clouds', n: 15, on: e => e.type === 'ride' },
     { id: 'split', name: 'Rainbow maker', text: 'Split 15 drops on crystals', n: 15, on: e => e.type === 'split' },

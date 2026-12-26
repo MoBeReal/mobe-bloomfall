@@ -157,7 +157,7 @@ impl App {
     fn note_win(&mut self) {
         self.store.resume = None;
         let g = self.game.as_ref().unwrap();
-        if g.level.wild > 0 { self.store.keep(); return; }
+        if g.level.wild > 0 || g.level.dare.is_some() { self.store.keep(); return; }
         let key = String::from(self.id);
         let old = self.store.best.get(&key).copied().unwrap_or_default();
         self.flowers_before = self.store.flowers();
@@ -666,6 +666,7 @@ impl App {
             if let Some(i) = t.hit { let (x, y) = (t.pts[i].0 as f32, t.pts[i].1 as f32); self.ui.ring(x, y, 6.5, 6.5, 0., 3.4, rgba(0x14143c, 0.5)); self.ui.ring(x, y, 6.5, 6.5, 0., 1.7, ink); if !self.calm { let u = (clock * 1.3 % 1.) as f32; self.ui.ring(x, y, 6.5 + u * 9., 6.5 + u * 9., 0., 1.4, ink.fade(1. - u)); } }
         }
         if g.pad > 0 { self.ui.label(&format!("×{}", g.pad), 200., 642., 14., Weight::Heavy, WHITE, Side::Middle); }
+        if let Some(q) = g.level.dare.filter(|_| z < 1.05) { self.ui.label(&format!("Beat {}", fmt(q.score as f64)), 322., 78., 15., Weight::Bold, rgb(0xffe27a), Side::Middle); }
         if let Some(t) = g.trial.filter(|t| z < 1.05 && t.goal != Goal::Clear) {
             let n = if phase == Phase::Fly || matches!(t.goal, Goal::Catch | Goal::Boss) { g.live().get(t.goal) } else { g.tally.get(t.goal).min(t.n) };
             self.ui.label(&format!("{} of {}", fmt(n as f64), fmt(t.n as f64)), 314., 58., 15., Weight::Bold, rgb(0xffe27a), Side::Middle);
