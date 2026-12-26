@@ -25,10 +25,12 @@ about you, but GitHub sees the request, as with any web page.
 
 ## The game
 
-There are 33 levels, 24 trials, a new garden every day, endless mode, 11 gardeners with
-their own powers, field notes, and *My gardens*, where you make your own levels and share them as codes.
+There are 33 levels, 11 garden finales, 24 trials, a new garden every day, endless mode with gifts to pick, 11 gardeners
+with their own powers, field notes, and *My gardens*, where you make your own levels and share them as codes. Two players can
+take turns on one screen, and a short code challenges a friend to beat your score in the daily garden.
 
-The Windows, Android and browser versions have the same levels and rules, and the codes work in all of them. Each keeps its own progress.
+The Windows, Android and browser versions have the same levels and rules, and the codes work in all of them. Each keeps
+its own progress; *Move progress*, at the bottom of the menu, carries it to another one as a code.
 
 ![A level in the blossom court, with buds on swinging strings](docs/blossom.png)
 

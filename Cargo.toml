@@ -3,7 +3,7 @@ members = ["android"]
 
 [package]
 name = "bloomfall"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "Bloomfall: drop the dew and wake every coral bud. A 3D peg-shooter for Windows and the browser."
 publish = false

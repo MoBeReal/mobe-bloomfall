@@ -28,7 +28,12 @@ struct Headline { s: String, t: f64, life: f64, y: f64, size: f64 }
 struct Shot { rate: f64, want: f64, fx: f64, fy: f64, k: f64, at: Option<(f64, f64)>, quick: bool }
 struct Hold { k: f64, x: f64, y: f64 }
 
+/// Two players on one screen: the same garden for each, a drop at a time.
+pub(crate) struct Duel { pub who: usize, /** the garden of whoever is waiting */ pub other: Game }
+pub(crate) fn over(g: &Game) -> bool { matches!(g.phase, Phase::Won | Phase::Lost) }
+
 pub struct App {
+    pub(crate) duel: Option<Duel>,
     pub store: Store, pub sound: Sound, pub ui: Ui, pub wishes: Vec<Wish>, pub calm: bool, pub update: Update,
     /** played with a finger, on a phone or tablet */ pub touch: bool, /** screen dots per unit of a page, on a touch screen */ density: f32, /** what cameras and rounded corners cover at the top and the bottom, in dots */ pub(crate) safe: [f32; 2],
     pub screen: Screen, pub paused: bool, pub game: Option<Game>, pub id: Id, pub(crate) dialog: Option<Dialog>, /** the player asked for a newer version */ pub(crate) asked: bool, pub(crate) menu: Menu, pub(crate) editing: Option<Editing>,
@@ -58,7 +63,7 @@ impl App {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis() as i64);
         sound.on(store.sfx, store.music);
         let mut fx = Effects::new(seed); fx.calm = calm;
-        let mut a = App { store, sound, ui, wishes: vec![], calm, update: Update::default(), touch: false, density: 1., safe: [0.; 2], screen: Screen::Menu, paused: true, game: None, id: Id::Stock(0), dialog: None, asked: false, menu: Menu::default(), editing: None, fx, clock: 0., cam: [200., 350., 1.], angle: 0., shown: 0., world: 0, area: rect(0., 0., 1., 1.), u: 1., scene: None, resting: 0,
+        let mut a = App { duel: None, store, sound, ui, wishes: vec![], calm, update: Update::default(), touch: false, density: 1., safe: [0.; 2], screen: Screen::Menu, paused: true, game: None, id: Id::Stock(0), dialog: None, asked: false, menu: Menu::default(), editing: None, fx, clock: 0., cam: [200., 350., 1.], angle: 0., shown: 0., world: 0, area: rect(0., 0., 1., 1.), u: 1., scene: None, resting: 0,
             marks: Marks::default(), pops: vec![], kick: 0., cheer: 0., slow: 0., focus: (0., 0.), banner: None, done_at: 0., done_shown: false, squash: 0., gloom: 0., snub: 0., powered: None, hit: None, aiming: false, fast: false, moved: false, preview: None, still: None, fine: None, held: 0.,
             hint: (String::new(), 0., 0.), headline: None, hold: Hold { k: 0., x: 200., y: 350. }, fired_at: 0., pass_t: 0., fall_t: 0., bud_near: false, sighed: false, foresee: None, seen: 0, bell: 0, bell_at: 0., flow: 1., last_mult: 1, bloom_show: 0., rockets: vec![], owed: 0.,
             noted: vec![], note: (String::new(), 0.), acc: 0., before: vec![], wipe: 0., stars: 0, record: false, repeat: false, flowers_before: 0, ratio: 1., step: 0, spent: 0., frames: 0, hud: true, jolted: [0.; 2], shown_balls: vec![], last_mouse: [0.; 2], new_detail: false, last_event: String::new() };
@@ -139,6 +144,16 @@ impl App {
             21 => ("Tumbleweeds roll about and bounce the drop back.", 5.), 22 => ("Warm air lifts the drop.", 5.), 24 => ("Clouds carry the drop. Click to let it fall.", 5.), 27 => ("Send the drop through a crystal and it splits in three.", 5.), _ => return };
         self.hint(s, secs);
     }
+    /// The other player still has drops to play.
+    pub(crate) fn waiting(&self) -> bool { self.g().level.duel && self.duel.as_ref().is_some_and(|d| !over(&d.other)) }
+    /// Says whose turn it is.
+    pub(crate) fn call(&mut self) { if let Some(d) = &self.duel { self.headline = Some(Headline { s: format!("Player {}", d.who + 1), y: 300., t: 0., life: 1.5, size: 44. }); } }
+    /// Brings up the other player's garden.
+    pub(crate) fn pass_on(&mut self) {
+        let (Some(d), Some(g)) = (self.duel.take(), self.game.take()) else { return };
+        self.shown = d.other.score as f64; self.show(self.id, d.other);
+        self.duel = Some(Duel { who: 1 - d.who, other: g }); self.begin(); self.call();
+    }
     /// Carries on with a garden left half-way.
     pub(crate) fn resume(&mut self, r: Resume) -> bool {
         let Some(s) = r.s else { if self.store.run.is_none() { return false; } self.intro(r.id); return true };
@@ -149,16 +164,17 @@ impl App {
         }
     }
     fn save(&mut self) {
-        if self.g().phase != Phase::Aim { return; }
+        if self.g().phase != Phase::Aim || self.g().level.duel { return; }
         let s = self.g().save();
         if let (Id::Wild(_), Some(r)) = (self.id, &mut self.store.run) { r.s = Some(s.clone()); }
         self.store.resume = Some(Resume { id: self.id, s: Some(s) }); self.store.keep();
     }
     /// Writes a win into the save.
     fn note_win(&mut self) {
+        if self.g().level.duel { return; }
         self.store.resume = None;
         let g = self.game.as_ref().unwrap();
-        if g.level.wild > 0 { self.store.keep(); return; }
+        if g.level.wild > 0 || g.level.dare.is_some() { self.store.keep(); return; }
         let key = String::from(self.id);
         let old = self.store.best.get(&key).copied().unwrap_or_default();
         self.flowers_before = self.store.flowers();
@@ -183,7 +199,7 @@ impl App {
         let g = self.g();
         if g.finale { return None; }
         let sleeping = |p: &crate::game::Peg| p.kind == PegKind::Coral && !p.lit && !p.gone;
-        if g.coral_left() == 1 { if let Some(i) = g.pegs.iter().position(sleeping) {
+        if g.coral_left() == 1 && g.boss.is_none() { if let Some(i) = g.pegs.iter().position(sleeping) {
             let p = g.pegs[i];
             let dist = |b: &Ball| (p.p.x - b.x).hypot(p.p.y - b.y) - p.h;
             let near = g.balls.iter().find(|b| dist(b) < 135.).copied();
@@ -324,6 +340,17 @@ impl App {
             Event::Plip { x, y } => { self.sound.plip((x / 54.) as i64); self.fx.puff(x, y, 9., Puff { dir: UP, wide: 1.2, sp: 120., g: 300., s: 6., life: 0.6, col: tint(8), ..p }); }
             Event::Ripple { y } => for i in 0..10 { let x = 20. + i as f64 * 40.; self.fx.ring(x, y, -(x - 200.).abs() / 900., 0x9ff5ff, false); },
             Event::Bounce { x, y, c } => { self.marks.cap[c] = clock; self.sound.boing(); self.fx.burst(x, y, PegKind::Bonus, 5, 90.); self.fx.puff(x, y, 10., Puff { sp: 120., drag: 3., star: 0.4, s: 7., life: 0.7, col: &tone(PegKind::Bonus).glow, ..p }); }
+            Event::Net { x } => { self.sound.boing(); self.fx.text(x, 640., "Springy moss!", 20., 0xc8ff8a, 1.4); self.fx.burst(x, 680., PegKind::Power, 12, 90.); self.fx.puff(x, 684., 26., Puff { over: 40., dir: UP, wide: 1.4, sp: 210., g: 160., col: &tone(PegKind::Power).glow, ..p }); }
+            Event::Boss { x, y, .. } | Event::Free { x, y } => {
+                let f = g!().level.boss.expect("a finale is on"); let left = f.n - g!().tally.boss;
+                self.sound.boing(); self.sound.crack(); self.fx.jolt(3.); self.cheer = self.cheer.max(1.);
+                self.fx.text(x, y - 50., &if left > 0 { format!("{left} to go") } else { f.done.into() }, if left > 0 { 18. } else { 26. }, 0xffe27a, 1.3);
+                self.fx.puff(x, y, 26., Puff { from: 20., sp: 190., g: 120., drag: 1.6, star: 0.3, s: 8., life: 0.9, col: if f.who.is_some() { &[0xa06a44, 0xf0c8a0, 0x9bd860] } else { &[0x4a6ad0, 0xfdf8f0, 0xffd23a] }, ..p });
+                if left == 0 {
+                    self.sound.finale(); self.cheer = 5.; for t in [0., -0.12, -0.24] { self.fx.ring(x, y, t, 0xffe0a0, true); }
+                    self.fx.puff(x, y, 80., Puff { sp: 320., drag: 2.2, g: 20., star: 0.7, s: 12., life: 1.6, col: &[GOLD, tone(PegKind::Coral).glow].concat(), ..p }); self.fx.burst(x, y, PegKind::Coral, if light { 20 } else { 50 }, 220.);
+                }
+            }
             Event::Pad { x } => { self.sound.boing(); self.fx.burst(x, 632., PegKind::Power, 8, 90.); self.fx.puff(x, 632., 12., Puff { dir: UP, wide: 2., sp: 130., g: 120., col: &tone(PegKind::Power).glow, ..p }); }
             Event::Clear { p: i } => { let q = g!().pegs[i]; self.fx.burst(q.p.x, q.p.y, q.kind, 5, 90.); self.sound.pop(0); }
             Event::Finale { p: i } => {
@@ -344,11 +371,11 @@ impl App {
                     Phase::Won => {
                         let g = self.game.as_ref().unwrap();
                         for (i, q) in g.pegs.iter().enumerate() { if !q.gone { self.marks.wave[i] = clock + 0.3 + (H - q.p.y) / 700. + (q.p.x - 200.).abs() / 900.; } }
-                        let (finale, trial, wild) = (g.finale, g.trial.is_some(), g.level.wild > 0);
+                        let (finale, trial, wild, boss) = (g.finale, g.trial.is_some(), g.level.wild > 0, g.level.boss);
                         self.done_at = clock + if finale { 2.6 } else { 1.8 };
                         if finale && !wild { self.salute(); }
                         self.repeat = self.store.best(self.id).is_some();
-                        if trial && !finale { self.banner = Some((0., "Nice drop!")); self.sound.finale(); self.cheer = 4.; }
+                        if trial && !finale { self.banner = Some((0., boss.map_or("Nice drop!", |f| f.done))); if boss.is_none() { self.sound.finale(); } self.cheer = 4.; }
                         self.note_win();
                     }
                     Phase::Lost => {
@@ -358,8 +385,9 @@ impl App {
                             self.fx.ring(q.p.x, q.p.y, i as f64 * -0.06, 0xffd0a8, true);
                             for k in 0..3 { let f = k as f64; self.fx.text(q.p.x + 9. + f * 6., q.p.y - 11. - f * 9., "z", 13. + f * 3., 0xe8f0ff, 1.5); if let Some(w) = self.fx.words.last_mut() { w.t = i as f64 * -0.05 - f * 0.28; } }
                         } }
-                        self.store.resume = None; *self.store.fails.entry(self.id.into()).or_insert(0) += 1; self.store.keep();
+                        if !g.level.duel { self.store.resume = None; *self.store.fails.entry(self.id.into()).or_insert(0) += 1; self.store.keep(); }
                     }
+                    _ if self.waiting() => self.done_at = clock + 1.,
                     _ => { self.save(); if self.g().drops == 1 { if self.headline.is_none() { self.hint("Last drop", 2.); } } else if self.g().trial.is_none() { self.teach(); } }
                 }
             }
@@ -542,7 +570,7 @@ impl App {
         }
         if i.released {
             self.fast = false;
-            if self.aiming { self.aiming = false; if phase == Phase::Aim && p[1] as f64 > ORIGIN.1 + 6. { self.fine = None; self.still = None; let a = self.angle; self.game.as_mut().unwrap().fire(a); } }
+            if self.aiming { self.aiming = false; if phase == Phase::Aim && self.done_at == 0. && p[1] as f64 > ORIGIN.1 + 6. { self.fine = None; self.still = None; let a = self.angle; self.game.as_mut().unwrap().fire(a); } }
         }
         if !i.down { self.aiming = false; self.fast = false; } // also when a touch is taken away by the system
         self.steady();
@@ -552,7 +580,7 @@ impl App {
             Key::Pause => { if self.dialog.is_some() { self.escape(); } else if self.editing.is_some() { self.finish_edit(); } else if self.screen == Screen::Game { self.pause(); } }
             Key::Undo if self.editing.is_some() && self.dialog.is_none() => self.undo(),
             Key::Copy | Key::Paste | Key::Letter(_) | Key::Erase => self.typed(key),
-            Key::Drop if self.screen == Screen::Game && !self.paused && self.dialog.is_none() => { let a = self.angle; let g = self.game.as_mut().unwrap(); if !g.let_go() && g.phase == Phase::Aim { g.fire(a); } }
+            Key::Drop if self.screen == Screen::Game && !self.paused && self.dialog.is_none() => { let (a, free) = (self.angle, self.done_at == 0.); let g = self.game.as_mut().unwrap(); if !g.let_go() && free && g.phase == Phase::Aim { g.fire(a); } }
             Key::Left | Key::Right if self.can_aim() => { self.held = 0.; self.turn(if *key == Key::Left { -1. } else { 1. } * if k.fine { 0.003 } else { 0.02 }); }
             _ => {}
         } }
@@ -656,9 +684,15 @@ impl App {
             if let Some(i) = t.hit { let (x, y) = (t.pts[i].0 as f32, t.pts[i].1 as f32); self.ui.ring(x, y, 6.5, 6.5, 0., 3.4, rgba(0x14143c, 0.5)); self.ui.ring(x, y, 6.5, 6.5, 0., 1.7, ink); if !self.calm { let u = (clock * 1.3 % 1.) as f32; self.ui.ring(x, y, 6.5 + u * 9., 6.5 + u * 9., 0., 1.4, ink.fade(1. - u)); } }
         }
         if g.pad > 0 { self.ui.label(&format!("×{}", g.pad), 200., 642., 14., Weight::Heavy, WHITE, Side::Middle); }
+        if let Some(q) = self.duel.as_ref().filter(|_| g.level.duel && z < 1.05) { self.ui.label(&format!("Player {}", q.who + 1), 322., 78., 16., Weight::Bold, rgb(0xffe27a), Side::Middle); self.ui.label(&format!("Player {}: {}", 2 - q.who, fmt(q.other.score as f64)), 322., 95., 13., Weight::Bold, WHITE, Side::Middle); }
+        if let Some(q) = g.level.dare.filter(|_| z < 1.05) { self.ui.label(&format!("Beat {}", fmt(q.score as f64)), 322., 78., 15., Weight::Bold, rgb(0xffe27a), Side::Middle); }
         if let Some(t) = g.trial.filter(|t| z < 1.05 && t.goal != Goal::Clear) {
-            let n = if phase == Phase::Fly || t.goal == Goal::Catch { g.live().get(t.goal) } else { g.tally.get(t.goal).min(t.n) };
+            let n = if phase == Phase::Fly || matches!(t.goal, Goal::Catch | Goal::Boss) { g.live().get(t.goal) } else { g.tally.get(t.goal).min(t.n) };
             self.ui.label(&format!("{} of {}", fmt(n as f64), fmt(t.n as f64)), 314., 58., 15., Weight::Bold, rgb(0xffe27a), Side::Middle);
+        }
+        if let Some(f) = g.level.boss.filter(|_| g.boss_up() && z < 1.05) { // the hits still needed, as beads over the target
+            let ((x, y), left) = (g.boss_at(), f.n - g.tally.boss);
+            for i in 0..f.n { let (x, y) = (x as f32 + (i as f32 - (f.n - 1) as f32 / 2.) * 11., (y as f32 - 45.).max(128.)); self.ui.oval(x, y, 5., 5., 0., rgba(0x140828, 0.75)); self.ui.oval(x, y, 3.4, 3.4, 0., if i < left { rgb(0xff8a5a) } else { rgba(0xfff4df, 0.27) }); }
         }
         if g.finale { let u = ((clock - self.marks.pots.unwrap_or(clock)) * 2.).min(1.) as f32; for (i, v) in POTS.iter().enumerate() { self.ui.alpha = u; self.ui.label(&format!("{}k", v / 1000), i as f32 * 80. + 40., 672., 17., Weight::Heavy, WHITE, Side::Middle); } self.ui.alpha = 1.; }
         // everything but the drop or the bud falls into shade

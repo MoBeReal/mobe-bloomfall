@@ -55,13 +55,13 @@ struct Splash { x: f32, y: f32, at: f64, vx: f32, vy: f32, vz: f32, s: f32, l: f
 #[derive(Default)] struct Ribbon { ball: Option<u32>, pts: Vec<(f32, f32, f64)> }
 #[derive(Clone, Copy, Default)] struct Wobble { id: u32, vx: f64, vy: f64, hit: f64 }
 
-struct Parts { snail: usize, body: usize, face: usize, stalks: Vec<usize>, lids: Vec<usize>, posy: Vec<usize>, folk: Vec<usize>, menu: usize, hero: usize, hero_body: usize, hero_stalks: Vec<usize>, hero_lids: Vec<usize>, bouquet: usize, sides: Vec<usize>, bug: usize, bug_wings: Vec<usize>, ferry: usize, shut: usize, open: usize, cord: usize, string: usize, pots: Vec<usize>, prism: usize }
+struct Parts { /** the finales: brambles, and the magpie with its key */ cage: usize, jinx: usize, jinx_wings: Vec<usize>, key: usize, snail: usize, body: usize, face: usize, stalks: Vec<usize>, lids: Vec<usize>, posy: Vec<usize>, folk: Vec<usize>, menu: usize, hero: usize, hero_body: usize, hero_stalks: Vec<usize>, hero_lids: Vec<usize>, bouquet: usize, sides: Vec<usize>, bug: usize, bug_wings: Vec<usize>, ferry: usize, shut: usize, open: usize, cord: usize, string: usize, pots: Vec<usize>, prism: usize }
 
 pub struct Stage {
     pub gpu: Gpu, actors: Pack, at: Parts, garden: Option<Garden>, waiting: Option<std::sync::mpsc::Receiver<Garden>>, flat: [usize; 7],
     pub width: f32, pub height: f32, pub scale: f32, pub ox: f32, pub oy: f32,
     ex: f32, ey: f32, r: Rng, motes: Vec<[f32; 5]>, crowd: Vec<[f32; 5]>, spots: Vec<[f32; 4]>,
-    seen: Seen, droop: f32, reach: f32, sulk: f32, look: [f32; 2], posy: [f32; 7], bug: [f32; 3], wobbles: Vec<Wobble>, ribbons: Vec<Ribbon>, splash: Vec<Splash>, pulses: Vec<Hit>, jolt: Option<Hit>, crown: Option<(f32, f32, f64)>,
+    seen: Seen, droop: f32, reach: f32, sulk: f32, look: [f32; 2], posy: [f32; 7], bug: [f32; 3], freed: Option<f32>, wobbles: Vec<Wobble>, ribbons: Vec<Ribbon>, splash: Vec<Splash>, pulses: Vec<Hit>, jolt: Option<Hit>, crown: Option<(f32, f32, f64)>,
     odd: bool, fresh: bool, rest: [f32; 5], awake: f32, last_game: usize, glows: Vec<(Mat4, Vec3)>, shades: Vec<Mat4>, tail_bytes: Vec<u8>, pub soft: f32,
 }
 
@@ -109,7 +109,8 @@ impl Stage {
         let a = &actors;
         let (snail, menu, bug, ferry, cord) = (a.find("snail"), a.find("menu"), a.find("firefly"), a.find("ferry"), a.find("cord"));
         let hero = a.part(menu, "hero");
-        let at = Parts { snail, body: a.part(snail, "body"), face: a.part(snail, "face"), stalks: a.parts(snail, "stalk"), lids: a.parts(snail, "lid"), posy: a.parts(snail, "posy"), folk: (0..11).map(|i| a.find(&format!("gardener{i}"))).collect(),
+        let (cage, jinx) = (a.find("cage"), a.find("jinx"));
+        let at = Parts { cage, jinx, jinx_wings: a.parts(jinx, "wing"), key: a.part(jinx, "key"), snail, body: a.part(snail, "body"), face: a.part(snail, "face"), stalks: a.parts(snail, "stalk"), lids: a.parts(snail, "lid"), posy: a.parts(snail, "posy"), folk: (0..11).map(|i| a.find(&format!("gardener{i}"))).collect(),
             menu, hero, hero_body: a.part(hero, "body"), hero_stalks: a.parts(hero, "stalk"), hero_lids: a.parts(hero, "lid"), bouquet: a.part(hero, "bouquet"), sides: a.parts(menu, "side"), bug, bug_wings: a.parts(bug, "wing"), ferry, shut: a.part(ferry, "shut"), open: a.part(ferry, "open"), cord, string: a.part(cord, "string"), pots: (0..5).map(|i| a.find(&format!("pot{i}"))).collect(), prism: a.find("prism") };
         let mut r = Rng::new(20);
         let mut n = move || r.next() as f32;
@@ -118,7 +119,7 @@ impl Stage {
         // one small flower on the mound for every flower won, always in the same spot
         let mut r = Rng::new(77);
         let spots = (0..124).map(|_| { let (mut x, mut z); loop { x = (r.next() * 2. - 1.) * 158.; z = -58. + r.next() * 128.; if !((x / 172.).powi(2) + (z / 88.).powi(2) > 0.86 || (x > -120. && x < 118. && z > -40. && z < 47.)) { break; } } [x as f32, z as f32, 0.5 + (r.next() * 0.28) as f32, r.next() as f32] }).collect();
-        Stage { gpu, actors, at, garden: None, waiting: None, flat, width: 1., height: 1., scale: 1., ox: 0., oy: 0., ex: 0., ey: 0., r: Rng::new(3), motes, crowd, spots, seen: Seen::default(), droop: 0., reach: 0., sulk: 0., look: [0.; 2], posy: [0.; 7], bug: [0.; 3], wobbles: vec![Wobble::default(); 6], ribbons: (0..6).map(|_| Ribbon::default()).collect(), splash: vec![], pulses: vec![], jolt: None, crown: None,
+        Stage { gpu, actors, at, garden: None, waiting: None, flat, width: 1., height: 1., scale: 1., ox: 0., oy: 0., ex: 0., ey: 0., r: Rng::new(3), motes, crowd, spots, seen: Seen::default(), droop: 0., reach: 0., sulk: 0., look: [0.; 2], posy: [0.; 7], bug: [0.; 3], freed: None, wobbles: vec![Wobble::default(); 6], ribbons: (0..6).map(|_| Ribbon::default()).collect(), splash: vec![], pulses: vec![], jolt: None, crown: None,
             odd: false, fresh: true, rest: [1e9; 5], awake: 1., last_game: 0, glows: vec![], shades: vec![], tail_bytes: vec![0; 6 * TAIL * 3 * STRIDE], soft: 0.5 }
     }
 
@@ -437,6 +438,7 @@ impl Stage {
         self.actor(list, paints, self.actors.find("bell"), place([bell[0] - sin * w.kick * 6., bell[1] + cos * w.kick * 6., 0.], [0., t.sin() * 0.1, w.angle as f32], [1. + w.kick * 0.12, 1. - w.kick * 0.14, 1. + w.kick * 0.12]));
         self.actor(list, paints, self.actors.find("vine"), Mat4::IDENTITY);
         self.drops(list, paints, w, g, t);
+        self.boss(list, paints, g, t);
         self.firefly(list, paints, w, g, t);
         if g.pad > 0 { let n = self.actors.find("pad"); self.actors.nodes[n].rot.x = 0.12; self.actor(list, paints, n, Mat4::from_translation(Vec3::new(0., -290., 0.))); }
         if g.finale { for i in 0..5 {
@@ -487,7 +489,8 @@ impl Stage {
         // it turns by way of the player, so its face always shows
         let mut p = v(g.snail_x(), 677., 0.);
         p[1] += (squash.min(1.) * PI).sin() * 9.;
-        self.actor(list, paints, self.at.snail, place(p, [0., -face * ((1. - on) * PI / 2. + on * 0.12), 0.], [face * (1. + squash * 0.1), 1. - squash * 0.15, 1. + squash * 0.1]));
+        let wide = g.pot_wide() as f32;
+        self.actor(list, paints, self.at.snail, place(p, [0., -face * ((1. - on) * PI / 2. + on * 0.12), 0.], [face * (1. + squash * 0.1) * wide, 1. - squash * 0.15, (1. + squash * 0.1) * wide]));
     }
 
     fn gardener(&mut self, list: &mut List, paints: u32, w: &View, g: &Game, t: f32) {
@@ -547,6 +550,39 @@ impl Stage {
             emit(list, &self.gpu, &self.actors, ACTORS, paints, self.actors.find(if stone { "rock" } else { "dew" }), at, &How { recv: Some(false), paint: Some(paint), ..AS_IS });
             if pull { for k in 0..6 { let a = t * 5. + k as f32 * 1.047; self.halo([p[0] + a.cos() * 17., p[1] + a.sin() * 17. * (t * 2.).cos(), 6. + a.sin() * 8.], 8., hex(0xe0b8ff), 0.9); } }
             self.halo([p[0], p[1], -8.], if pull { 78. } else { 44. }, hex(if pull { 0xc080ff } else if stone { 0x806070 } else { w.drop.glow }), 0.42);
+        }
+    }
+
+    /// The finales: a gardener behind brambles, or Jinx with the garden key.
+    fn boss(&mut self, list: &mut List, paints: u32, g: &Game, t: f32) {
+        let (Some(f), Some(b)) = (g.level.boss, g.boss) else { self.freed = None; return };
+        let ((x, y), up) = (g.boss_at(), g.boss_up());
+        let u = ((g.t - b.at) as f32 / 0.5).clamp(0., 1.);
+        let knock = (1. - u) * (u * 26.).sin();
+        if up { self.freed = None; } else if self.freed.is_none() { self.freed = Some(t); }
+        let s = self.freed.map_or(0., |f| t - f);
+        let out = (s * 2.).min(1.); // on the way out of the cage
+        if let Some(who) = f.who {
+            let node = self.at.folk[who];
+            move_gardener(&mut self.actors, node, who, t + 3., if up { 0. } else { 1. });
+            let mut rot = self.actors.nodes[node].rot;
+            let mut p = v(x, y, if up { 0. } else { 20. });
+            p[1] += if up { (t * 2.).sin() * 1.2 } else { out * 14. + (t * 5.).sin().abs() * 8. };
+            if !up { rot.y += (1. - s).max(0.) * 9.; }
+            self.actors.nodes[node].rot = Vec3::ZERO;
+            self.actor(list, paints, node, place(p, rot.into(), all(0.78 + if up { 0. } else { out * 0.4 })));
+            if s < 0.45 { self.actor(list, paints, self.at.cage, place(v(x, y, 2.), [0., (t * 0.6).sin() * 0.25 + knock * 0.3, knock * 0.22], all(1.02 + s * 2.2 + knock.abs() * 0.1))); }
+            self.halo(v(x, y, -16.), 120., hex(if up { 0xffb070 } else { 0xffe27a }), 0.55);
+        } else {
+            let away = s * s * 240.;
+            if away >= 700. { return; }
+            let mut p = v(x + s as f64 * 90., y - 6. - away as f64, 26.);
+            p[1] += (t * 5.).sin() * 3.;
+            let turn = (b.u.cos() * b.dir) as f32;
+            for &n in &self.at.jinx_wings { let q = &mut self.actors.nodes[n]; let s = q.anims[0].s; q.rot = Vec3::new(0., s * -0.25, s * (0.25 + (t * if up { 9. } else { 22. }).sin() * 0.75)); }
+            self.actors.nodes[self.at.key].shown = up;
+            self.actor(list, paints, self.at.jinx, place(p, [0.05, turn * 0.7 + knock * 1.2, -turn * 0.18 + knock * 0.3], all(1.06 + knock.abs() * 0.1)));
+            self.halo([p[0], p[1], 4.], 110., hex(0xffd23a), 0.45);
         }
     }
 

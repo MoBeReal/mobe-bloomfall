@@ -1,6 +1,6 @@
 [package]
 name = "bloomfall-android"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 description = "Bloomfall for Android: the screen, the finger and the sound, around the same game."
 publish = false

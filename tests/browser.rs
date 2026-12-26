@@ -14,12 +14,21 @@ fn same_games_as_the_browser_version() {
         let level = match what[0].as_str().unwrap() {
             "stock" => Level::stock(n(1) as usize),
             "trial" => Level::trial(n(1) as usize),
+            "finale" => Level::finale(n(1) as usize),
             "daily" => Level::daily(n(1), None),
             "wild" => Level::wild(n(1), n(2)),
             _ => Plot::decode(what[1].as_str().unwrap()).unwrap().level("Heart"),
         };
         let seed = g["seed"].as_i64().unwrap();
-        let mut q = Game::new(level, g["g"].as_u64().unwrap() as usize, seed);
+        let gifts = Gifts(std::array::from_fn(|i| g["gifts"][GIFTS[i].id].as_i64().unwrap_or(0)));
+        if what.len() > 3 {
+            let s = n(1) / 7654321;
+            let (ids, guest) = offer(n(1), n(2), &gifts, s as usize, &[0, 2, 5, s as usize, 10]);
+            if serde_json::json!(ids.iter().map(|i| GIFTS[*i].id).collect::<Vec<_>>()) != what[3] || serde_json::json!(guest) != what[4] {
+                wrong.push(format!("{what:?} offers other gifts: {ids:?} {guest:?}"));
+            }
+        }
+        let mut q = Game::gifted(level, g["g"].as_u64().unwrap() as usize, seed, gifts);
         let mut r = bloomfall::num::Rng::new(seed + 5);
         let first = g["first"].as_array().unwrap();
         let sum = q.pegs.iter().fold(0., |n, p| n + p.p.x * 3. + p.p.y + p.p.a);
