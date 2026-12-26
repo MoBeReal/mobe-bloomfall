@@ -1,0 +1,11 @@
+// Close-ups of the models. node close.js out.jpg  (gardeners on top, then bell, snail, buds and flowers from the field)
+const {chromium}=require(process.env.PLAYWRIGHT||'playwright');const http=require('http'),fs=require('fs'),path=require('path'),root=path.join(__dirname,'..');
+const T={'.js':'text/javascript','.css':'text/css','.html':'text/html','.jpg':'image/jpeg'};
+const srv=http.createServer((q,r)=>{const f=path.join(root,q.url==='/'?'index.html':q.url.split('?')[0]);fs.readFile(f,(e,d)=>{r.writeHead(e?404:200,{'content-type':T[path.extname(f)]||'text/plain'});r.end(d)})}).listen(0,async()=>{
+const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']}),x=await b.newContext({viewport:{width:400,height:700},deviceScaleFactor:3}),p=await x.newPage();p.on('pageerror',e=>console.log('ERR',e.message));p.on('console',m=>m.type()==='error'&&console.log(m.text().slice(0,300)));
+await p.addInitScript(()=>{window.requestAnimationFrame=()=>1});await p.goto('http://localhost:'+srv.address().port+'/');await p.waitForFunction(()=>window.bloomfall?.gl,null,{timeout:20000});await p.addStyleTag({content:'*{animation:none!important}#hint{display:none}'});
+const files=[];const snap=async(n,clip)=>{const f=`/tmp/cl-${n}.png`;await p.screenshot({path:f,clip});files.push(f)};
+for(let g=0;g<11;g++){await p.evaluate(g=>{const B=bloomfall;for(let k=0;k<33;k++)B.store.best[k]={score:1,stars:1};B.intro(g*3);B.game.gardener=g;B.begin();const r=B.gl.render;B.gl.render=()=>{};B.tick(100);B.gl.render=r;B.tick(1)},g);await snap('g'+g,{x:170,y:0,width:130,height:110});
+if(g<4)await snap('s'+g,{x:await p.evaluate(()=>Math.max(0,Math.min(270,bloomfall.game.snailX-65))),y:590,width:130,height:110});
+else{await p.evaluate(()=>{const B=bloomfall;B.game.fire(.3);const r=B.gl.render;B.gl.render=()=>{};B.tick(110);B.gl.render=r;B.tick(1)});const h=await p.evaluate(()=>{const q=bloomfall.game.pegs.find(z=>z.lit)||bloomfall.game.pegs[0];return[q.x,q.y]});await snap('f'+g,{x:Math.max(0,Math.min(270,h[0]-65)),y:Math.max(0,h[1]-55),width:130,height:110})}}
+files.sort((a,b)=>(a.includes('-g')?0:1)-(b.includes('-g')?0:1));require('child_process').execSync(`montage ${files.join(' ')} -tile 6x3 -geometry +4+4 -quality 88 ${process.argv[2]}`);await b.close();srv.close()});

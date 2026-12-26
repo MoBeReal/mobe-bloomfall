@@ -1,0 +1,11 @@
+// A real touch lets go of the cloud; the gardener picker with everyone in it.
+const {chromium}=require(process.env.PLAYWRIGHT||'playwright');const http=require('http'),fs=require('fs'),path=require('path');const root=path.join(__dirname,'..'),out=process.argv[2]||'/tmp/c';fs.mkdirSync(out,{recursive:true});
+const T={'.js':'text/javascript','.css':'text/css','.html':'text/html','.jpg':'image/jpeg'};const errs=[];
+const srv=http.createServer((q,r)=>{const f=path.join(root,q.url==='/'?'index.html':q.url.split('?')[0]);fs.readFile(f,(e,d)=>{r.writeHead(e?404:200,{'content-type':T[path.extname(f)]||'text/plain'});r.end(d)})}).listen(0,async()=>{
+const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']}),p=await(await b.newContext({viewport:{width:360,height:640},deviceScaleFactor:1.5,hasTouch:true,isMobile:true})).newPage();p.on('pageerror',e=>errs.push(e.message));
+await p.addInitScript(()=>{window.requestAnimationFrame=f=>setTimeout(()=>f(performance.now()),150)});await p.goto('http://localhost:'+srv.address().port+'/');await p.waitForFunction(()=>window.bloomfall?.gl,null,{timeout:40000});
+await p.evaluate(()=>{const B=bloomfall;for(let k=0;k<33;k++)B.store.best[k]={score:1,stars:7};B.menu();document.querySelectorAll('.world.pic')[8].scrollIntoView()});await p.waitForTimeout(900);await p.screenshot({path:out+'/1.jpg',type:'jpeg'});
+await p.evaluate(()=>bloomfall.intro(24));await p.waitForTimeout(900);await p.screenshot({path:out+'/2.jpg',type:'jpeg'});
+const fit=await p.evaluate(()=>{const v=document.getElementById('veil'),g=document.getElementById('d-go').getBoundingClientRect();return{scrolls:v.scrollHeight>v.clientHeight,start:Math.round(g.bottom),screen:innerHeight}});console.log('picker',JSON.stringify(fit));
+await p.evaluate(()=>{const B=bloomfall;B.gl.render=()=>{};B.begin();const g=B.game,c=g.clouds[0];g.fire(0);const q=g.balls[0];q.x=c.x;q.y=c.y;q.vx=q.vy=0;B.tick(4)});
+const was=await p.evaluate(()=>bloomfall.game.riding);await p.touchscreen.tap(180,400);await p.evaluate(()=>bloomfall.tick(3));console.log('riding',was,'after tap',await p.evaluate(()=>bloomfall.game.riding),'errors',JSON.stringify(errs));await b.close();srv.close()});

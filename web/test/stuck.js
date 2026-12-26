@@ -1,0 +1,5 @@
+// No shot may stay in the air for good: straight shots and a spread of angles, in every level, trial and 40 player-like gardens.
+global.Core=require('../core.js');const M=require('../mine.js'),T=[];Core.LEVELS.forEach((l,i)=>T.push([l.name,l]));Core.TRIALS.forEach((t,i)=>T.push(['trial '+t.name,Core.trialLevel(i)]));
+for(let s=0;s<40;s++){const r=Core.rng(s+50);let m={w:0,items:[]};const top=M.add(m,{k:'c',x:200,y:200+r()*250},true);if(top)m=top;for(let i=0;i<60;i++){const k='bbbllcphtk'[Math.floor(r()*10)],n=M.add(m,{k,x:14+r()*372,y:130+r()*470,a:r()*3},r()<.7);if(n)m=n}T.push(['made '+s,M.level(M.encode(m))])}
+let n=0,long=0;for(const [name,l] of T){for(let i=0;i<16;i++){const g=new Core.Game(l,i%10,i+1);g.drops=30;for(let j=0;j<3&&g.phase==='aim';j++){g.fire(i<2?0:i<4?(i-2.5)*.004:(i-10)*.21+j*.01);let k=0;for(;k<240*75&&g.phase==='fly';k++){g.step();if(k%240===0)g.letGo()}g.events.length=0;n++;long=Math.max(long,k/240);if(g.phase==='fly'){console.log('STUCK',name,'angle',i,'drops',g.balls.map(b=>[Math.round(b.x),Math.round(b.y)]).join(' '));break}}}}
+console.log(n,'shots, longest',long.toFixed(1),'s');

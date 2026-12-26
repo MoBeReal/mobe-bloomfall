@@ -1,0 +1,8 @@
+// Whole-frame drawing time per garden, software GPU, 390x780 at 2x. Only useful to compare two versions. node gpu.js [root folder] [gardens]
+const {chromium}=require(process.env.PLAYWRIGHT||'playwright');const http=require('http'),fs=require('fs'),path=require('path'),root=process.argv[2]||path.join(__dirname,'..');
+const T={'.js':'text/javascript','.css':'text/css','.html':'text/html','.jpg':'image/jpeg'};
+const srv=http.createServer((q,r)=>{const f=path.join(root,q.url==='/'?'index.html':q.url.split('?')[0]);fs.readFile(f,(e,d)=>{r.writeHead(e?404:200,{'content-type':T[path.extname(f)]||'text/plain'});r.end(d)})}).listen(0,async()=>{
+const b=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist']}),x=await b.newContext({viewport:{width:390,height:780},deviceScaleFactor:2}),p=await x.newPage();p.on('pageerror',e=>console.log('ERR',e.message));
+await p.addInitScript(()=>{window.requestAnimationFrame=()=>1});await p.goto('http://localhost:'+srv.address().port+'/');await p.waitForFunction(()=>window.bloomfall?.gl,null,{timeout:20000});
+for(const w of (process.argv[3]||'0,1,2,3,4,5,6,7,8,9,10').split(','))console.log(w,await p.evaluate(w=>{const B=bloomfall;for(let k=0;k<33;k++)B.store.best[k]={score:1,stars:7};B.intro(w*3+1);B.begin();const g=document.getElementById('gl').getContext('webgl2'),px=new Uint8Array(4),fin=()=>g.readPixels(0,0,1,1,g.RGBA,g.UNSIGNED_BYTE,px),run=n=>{const t=performance.now();for(let i=0;i<n;i++){B.tick(1);fin()}return(performance.now()-t)/n};run(80);const aim=run(16);B.game.fire(.3);const fly=run(16);return'aim '+aim.toFixed(0)+' ms, flight '+fly.toFixed(0)+' ms'},+w));
+await b.close();srv.close()});

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Bloomfall</title>
+<meta name="description" content="Bloomfall is a peg-shooter arcade game. Aim a bellflower, drop dew onto a garden of flower buds and bloom every coral one before the drops run out, with a snail carrying a pot who catches drops for you. 33 levels across eleven 3D diorama gardens with real lighting and shadows, eleven gardener characters with powers, plus 24 trials, a new daily garden, an endless mode, a garden editor for making and sharing your own, and a title garden that fills with the flowers you win.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Grandstander:wght@500;700;800&display=swap">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<canvas id="cv" tabindex="0" aria-label="Game board. Left and right arrows aim, space drops, P pauses."></canvas>
+<button id="pause" aria-label="Pause" hidden><svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg></button>
+<p id="hint" role="status"></p>
+<main id="menu">
+  <section class="top"><h1>Bloomfall</h1><p id="tag">Drop the dew. Wake every coral bud.</p>
+    <canvas id="hero" aria-hidden="true"></canvas>
+    <div class="cta"><button id="play" class="go">Play</button><button id="daily">Today</button><button id="wild">Endless</button><button id="to-trials">Trials</button><button id="to-mine">My gardens</button></div></section>
+  <div id="worlds"></div>
+  <section id="mine" class="world"><h2>My gardens</h2><p>Plant your own, then play it. The coral buds hide somewhere new each time.</p><div class="lv"></div><button id="m-code" class="tog">Plant from a code</button></section>
+  <section id="drops" class="world"><h2>Your drop</h2><p id="d-note"></p><div class="dr"></div></section>
+  <section id="trials" class="world"><h2>Trials</h2><p id="t-note"></p><div class="tr"></div></section>
+  <section id="notes" class="world"><h2>Field notes</h2><p id="n-note"></p><ul class="nt"></ul></section>
+  <footer><button id="m-sfx" class="tog"></button><button id="m-mus" class="tog"></button><button id="m-det" class="tog"></button><button id="m-mark" class="tog"></button><button id="m-all" class="tog"></button></footer>
+</main>
+<div id="edit" hidden><div id="e-tools" role="group" aria-label="What to plant"></div><div class="e2"><button id="e-mir">Mirror</button><button id="e-undo">Undo</button><button id="e-scene">Scenery</button><button id="e-done" class="go">Done</button></div><p id="e-n" hidden></p></div>
+<p id="note" role="status"><b></b></p>
+<div id="wipe" aria-hidden="true"></div>
+<div id="veil" hidden><div id="dlg" role="dialog" aria-modal="true"></div></div>
+<script src="core.js"></script><script src="art.js"></script><script src="sound.js"></script><script src="notes.js"></script><script src="mine.js"></script><script src="game.js"></script><script type="module" src="gl.js" onerror="glReady(null)"></script>
+</body></html>

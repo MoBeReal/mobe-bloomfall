@@ -1,0 +1,628 @@
+//! The title page with its shelves, and the cards that come up before, during and after a garden.
+use crate::art::{DROPS, GARDENERS, WORLDS};
+use crate::game::{Game, PegKind, Phase};
+use crate::levels::{Goal, Level, LEVELS, LEVEL_COUNT, TRIALS};
+use crate::mine::{Plot, HEART, LEAST};
+use crate::notes;
+use crate::play::{count, fmt, App, Key, Screen, Wish};
+use crate::save::{day, needs, Id, Record, Resume, Run, SLOTS, SLOT_NAMES};
+use crate::stage::{Face, Stage};
+use crate::ui::{rect, rgb, rgba, Icon, Ink, Pic, Rect, Side, Ui, Weight, CORAL, CREAM, GOLD, INK, WHITE};
+use std::collections::HashMap;
+use Weight::*;
+
+const DARK: Ink = rgb(0x2b0a0c);
+const BEIGE: Ink = rgb(0xecd9bd);
+const DIM: Ink = rgba(0xfff4df, 0.16);
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Act { Menu, Close, Start, Intro(Id), Resume, Edit(usize), Share(usize), ToRemove(usize), Remove(usize), NewRun, CarryOn, Plant(usize), Paste, Copy, Sound, Music, Restart, Pause }
+#[derive(Clone, PartialEq, Debug)]
+pub enum Part {
+    Title(String), Text(String), /** heavier */ Bold(String), /** a small piece of advice under a line */ Advice(String),
+    Big(String, f32), /** counts up to the score */ Score(f64), Goals([(bool, String); 3]), /** a gardener's face next to some words */ Who(usize, String),
+    /** the gardeners to choose from */ Pick, /** what the chosen one does */ Power, /** buttons; the last one on a card is the main one */ Row(Vec<(Act, String)>), Code, Say, Toggles,
+}
+/// A card. `main` says whether its last button is the big one.
+pub struct Dialog { parts: Vec<Part>, main: bool, crown: Option<Face>, win: bool, age: f64, popped: usize, /** the gardener chosen, and for which garden */ pick: (usize, Option<Id>), pub code: String, say: String, typing: bool, read_only: bool }
+impl Dialog {
+    pub fn new(parts: Vec<Part>) -> Dialog { Dialog { parts, main: true, crown: None, win: false, age: 0., popped: 0, pick: (0, None), code: String::new(), say: String::new(), typing: false, read_only: false } }
+    fn crowned(mut self, f: Face) -> Dialog { self.crown = Some(f); self }
+}
+fn row(b: &[(Act, &str)]) -> Part { Part::Row(b.iter().map(|q| (q.0, q.1.to_string())).collect()) }
+
+#[derive(Default)]
+pub struct Menu { pub scroll: f32, to: f32, tall: f32, /** window size in page units */ vw: f32, vh: f32, trials_at: f32, mine_at: f32, age: f64, maps: HashMap<String, Vec<Dot>>, focus: Option<usize>, drag: Option<f32> }
+#[derive(Clone, Copy)]
+struct Dot { x: f32, y: f32, rx: f32, ry: f32, a: f32, c: Ink }
+
+impl Menu {
+    fn top(&self) -> f32 { self.vh.min(820.) }
+    fn title(&self) -> f32 { (self.vw * 0.16).clamp(46., 92.) }
+    fn hero_box(&self) -> Rect { let y = (self.vh * 0.05).clamp(20., 52.) + self.title() * 1.16 + 34.6; let low = self.top() - 26. - 48.; let w = self.vw.min(620.); rect(self.vw / 2. - w / 2., y - self.scroll, w, low - y) }
+    pub fn hero_low(&self, u: f32) -> f32 { self.hero_box().low() * u }
+    /// The foot of the title picture in the window, and its scale. It leaves a little faster than the page, so nobody sees it from below.
+    pub fn hero(&self, u: f32) -> [f32; 3] { let b = self.hero_box(); [b.cx() * u, (b.low() - b.h * 0.07 - self.scroll * 0.6) * u,  (b.w / 356.).min(b.h / 262.) * u] }
+}
+
+const ADVICE: [&str; 6] = ["Aim at the lowest coral buds first. The drop clears others on its way down.", "Bounce off a side wall to reach buds tucked behind others.", "Wait for the snail to come your way before you let go.", "Save the green star buds for a crowded spot.", "The score multiplier climbs as coral buds wake, so big shots late on pay best.", "A different gardener can turn a tricky garden around."];
+
+/// A small map of where the buds sit, for the level cards.
+fn plan(l: Level) -> Vec<Dot> {
+    let g = Game::new(l, 0, 7);
+    let ys = || g.pegs.iter().map(|p| p.p.y).chain(g.caps.iter().map(|c| c.p.y)).chain(g.clouds.iter().map(|c| c.y - 8.));
+    let (top, low) = (ys().fold(f64::MAX, f64::min), g.pegs.iter().map(|p| p.p.y).fold(0., f64::max));
+    let z = (100. / 390.0f64).min(70. / (low - top + 16.));
+    let mut out = vec![];
+    let mut dot = |x: f64, y: f64, a: f64, rx: f64, ry: f64, c: u32| out.push(Dot { x: (50. + (x - 200.) * z) as f32, y: (39. + (y - (top + low) / 2.) * z) as f32, rx: (rx * z) as f32, ry: (ry * z) as f32, a: a as f32, c: rgb(c) });
+    for q in &g.prisms { dot(q.x, q.y, 0., 16., 16., 0xa88cf0); }
+    for q in &g.clouds { for (d, k) in [(-14., -1.), (0., 4.), (14., -1.)] { dot(q.x + d, q.y, 0., 11. + k, 11. + k, 0xb8c4f0); } }
+    for q in &g.caps { dot(q.p.x, q.p.y, 0., q.r + 1.5, q.r + 1.5, 0xb277e6); }
+    for q in &g.holes { dot(q.x, q.y, 0., 18., 18., 0x5a4a80); }
+    for p in &g.pegs { let c = match p.kind { PegKind::Coral => 0xf4502f, PegKind::Power => 0x5fae1c, PegKind::Bonus => 0xa24be0, PegKind::Sky => 0x3f93dc }; if p.h > 0. { dot(p.p.x, p.p.y, p.p.a, p.h + 1., 7.5, c); } else { dot(p.p.x, p.p.y, 0., 11., 11., c); } }
+    out
+}
+fn draw_map(ui: &mut Ui, dots: &[Dot], r: Rect, off: bool) {
+    ui.fill(r, 10., if off { rgba(0xfff4df, 0.07) } else { rgba(0x2a1c33, 0.07) });
+    let k = r.w / 100.;
+    for d in dots { ui.oval(r.x + d.x * k, r.y + d.y * k, d.rx * k, d.ry * k, d.a, if off { rgba(0xfff4df, 0.42) } else { d.c }); }
+}
+fn flower(ui: &mut Ui, on: bool, r: Rect, c: Ink) { if on { ui.icon(Icon::Flower, r, WHITE); } else { ui.icon(Icon::NoFlower, r, c.fade(0.45)); } }
+/// Lines of text from `y` down. Returns the height they take.
+#[allow(clippy::too_many_arguments)]
+fn lines(ui: &mut Ui, s: &str, x: f32, y: f32, wide: f32, size: f32, high: f32, w: Weight, c: Ink) -> f32 { let l = ui.wrap(s, size, w, wide, false); for (i, t) in l.iter().enumerate() { let at = y + i as f32 * high + ui.stand(size, high); ui.text(t, x, at, size, w, c, Side::Left); } l.len() as f32 * high }
+
+impl App {
+    // ---------- the title page ----------
+    pub(crate) fn open_menu(&mut self) {
+        if self.screen == Screen::Game { self.wipe_now(); }
+        self.screen = Screen::Menu; self.editing = None; self.paused = true; self.game = None; self.dialog = None; self.hint("", 0.); self.fx.clear(); self.done_shown = false;
+        self.sound.hush(false); self.sound.level(0);
+        self.world = LEVELS[self.next_level()].world;
+        let m = &mut self.menu; m.scroll = 0.; m.to = 0.; m.age = 0.;
+    }
+    fn next_level(&self) -> usize { (0..LEVEL_COUNT).find(|i| self.store.open(*i) && self.store.stars(Id::Stock(*i)) & 1 == 0).unwrap_or(0) }
+    pub(crate) fn menu_step(&mut self, d: f64) {
+        let m = &mut self.menu;
+        m.age += d;
+        let (size, u) = (self.ui.size, self.u);
+        m.vw = size[0] / u; m.vh = size[1] / u;
+        if self.dialog.is_none() { m.to -= self.ui.input.wheel * 90.; }
+        let most = (m.tall - m.vh).max(0.);
+        m.to = m.to.clamp(0., most);
+        m.scroll += (m.to - m.scroll) * (1. - (-d as f32 * if self.calm { 60. } else { 14. }).exp());
+        if (m.to - m.scroll).abs() < 0.3 { m.scroll = m.to; }
+        m.scroll = m.scroll.min(most);
+    }
+    fn map(&mut self, key: String, l: impl FnOnce() -> Level) -> Vec<Dot> { self.menu.maps.entry(key).or_insert_with(|| plan(l())).clone() }
+
+    pub(crate) fn draw_menu(&mut self, _stage: &mut Stage) {
+        let (vw, vh, y0) = (self.menu.vw, self.menu.vh, -self.menu.scroll);
+        let top = self.menu.top();
+        let mut act = None;
+        let mut goto = None;
+        let mut wish = None;
+        let side = 16f32.max(vw / 2. - 460.);
+        let wide = vw - side * 2.;
+        // ---- title, and the main buttons
+        { let (age, calm, size) = (self.menu.age, self.calm, self.menu.title());
+          let y = y0 + (vh * 0.05).clamp(20., 52.) + size * 0.08 + self.ui.stand(size, size);
+          if y > -40. { self.ui.letters("Bloomfall", vw / 2., y, size, 0.2, |i| {
+              if calm { return Some((1., 0.)); }
+              let t = (age - 0.1 - i as f64 * 0.05) / 0.6;
+              if t <= 0. { return None; }
+              let u = t.min(1.); let k = 1. + 2.7 * (u - 1.).powi(3) + 1.7 * (u - 1.).powi(2);
+              Some(((0.2 + 0.8 * k) as f32, size * ((0.7 * (1. - k)) - 0.0225 * (1. - ((age - i as f64 * 0.22) * std::f64::consts::TAU / 4.5).cos())) as f32))
+          }); }
+          let (n, all) = (self.store.flowers(), LEVEL_COUNT * 3 + TRIALS.len());
+          let s = if n > 0 { format!("{n} of {all} flowers grown") } else { "Drop the dew. Wake every coral bud.".into() };
+          let y = y0 + (vh * 0.05).clamp(20., 52.) + size * 1.16 + 8. + self.ui.stand(19., 26.6);
+          self.ui.shaded(&s, vw / 2., y, 19., Bold, CREAM, Side::Middle);
+        }
+        let today = day(0);
+        let streak = self.store.streak.filter(|s| s.last >= day(1)).map_or(0, |s| s.n);
+        let done = self.store.best(Id::Day(today)).is_some();
+        let daily = if streak > 1 { format!("Today, day {}", if done { streak } else { streak + 1 }) } else if done { "Today, done".into() } else { "Today".into() };
+        let main = if self.store.resume.is_some() { "Continue" } else { "Play" };
+        let names = [main, &daily, "Endless", "Trials", "My gardens"];
+        let widths: Vec<f32> = names.iter().enumerate().map(|(i, s)| if i == 0 { (self.ui.width(s, 22., Heavy) + 40.).max(190.) } else { self.ui.width(s, 17., Bold) + 40. }).collect();
+        let mut x = vw / 2. - (widths.iter().sum::<f32>() + 48.) / 2.;
+        for (i, s) in names.iter().enumerate() {
+            let r = rect(x, y0 + top - 74., widths[i], 48.);
+            let hit = if i == 0 { self.ui.button(r, s, 22., Heavy, CORAL, DARK, false) } else { self.ui.button(r, s, 17., Bold, CREAM, INK, false) };
+            if hit { match i { 0 => act = Some(Act::Resume), 1 => act = Some(Act::Intro(Id::Day(today))), 2 => act = Some(Act::NewRun), 3 => goto = Some(self.menu.trials_at), _ => goto = Some(self.menu.mine_at) } }
+            x += widths[i] + 12.;
+        }
+        // ---- the gardens
+        let mut y = y0 + top;
+        let cw = (wide - 24.) / 3.;
+        let map_h = (cw - 16.) * 0.78;
+        let card_h = 8. + map_h + 7. + 34. + 7. + 22. + 11.;
+        for (n, (name, mid)) in WORLDS.iter().enumerate() {
+            let h = 26. + 66. + 16. + card_h + 30.;
+            let r = rect(0., y, vw, h);
+            let mid = rgb(*mid);
+            self.ui.fill(r, 0., mid); self.ui.view(n, r);
+            self.ui.slope(rect(0., y, vw, h * 0.48), 0., mid.fade(0.72), mid.fade(0.19)); self.ui.slope(rect(0., y + h * 0.48, vw, h * 0.52), 0., mid.fade(0.19), mid.fade(0.56));
+            self.ui.image(Pic::Face(n, Face::Calm), rect(side, y + 26., 66., 66.), [0., 0., 1., 1.], 0., WHITE, 0.);
+            let ty = y + 26. + 5.;
+            let (a, b) = (self.ui.stand(28., 30.8), self.ui.stand(17., 23.8));
+            self.ui.shaded(name, side + 78., ty + a, 28., Heavy, CREAM, Side::Left);
+            self.ui.shaded(&format!("{} {}", GARDENERS[n].name, GARDENERS[n].text), side + 78., ty + 32.8 + b, 17., Bold, CREAM, Side::Left);
+            for j in 0..3 {
+                let i = n * 3 + j;
+                let (id, open) = (Id::Stock(i), self.store.open(i));
+                let r = rect(side + j as f32 * (cw + 12.), y + 108., cw, card_h);
+                let dots = self.map(i.to_string(), || Level::stock(i));
+                let best = self.store.best(id);
+                let note = best.map_or(if open { "Ready".into() } else { "Locked".to_string() }, |b| fmt(b.score as f64));
+                if self.card(r, &dots, map_h, LEVELS[i].name, &note, open, Some(best.map_or(0, |b| b.stars))) { act = Some(Act::Intro(id)); }
+            }
+            y += h;
+        }
+        // ---- the player's own
+        let made: Vec<Option<Plot>> = (0..SLOTS).map(|s| self.store.plot(s)).collect();
+        let first = made.iter().position(|m| m.is_none());
+        let small = card_h - 29.;
+        let example = first == Some(0) && made.iter().all(|m| m.is_none());
+        let mut cards: Vec<(usize, bool)> = made.iter().enumerate().filter(|(i, m)| m.is_some() || Some(*i) == first).map(|(i, m)| (i, m.is_some())).collect();
+        if example { cards.push((SLOTS, true)); }
+        let rows = cards.len().div_ceil(3) as f32;
+        let h = 26. + 30.8 + 4. + 23.8 + 16. + rows * (small + 12.) - 12. + if first.is_some() { 64. } else { 0. } + 30.;
+        self.menu.mine_at = y - y0;
+        self.head(rect(0., y, vw, h), 0x2f6b45, side, "My gardens", "Plant your own, then play it. The coral buds hide somewhere new each time.");
+        for (k, (slot, full)) in cards.into_iter().enumerate() {
+            let r = rect(side + (k % 3) as f32 * (cw + 12.), y + 100.6 + (k / 3) as f32 * (small + 12.), cw, small);
+            if !full {
+                let (hit, dy) = self.ui.plate(r, 16., CREAM, true, false);
+                self.ui.text("+", r.cx(), r.cy() + dy, 44., Heavy, INK, Side::Middle);
+                self.ui.text("New garden", r.cx(), r.cy() + dy + 26., 17., Bold, INK, Side::Middle); self.ui.text("Plant it yourself", r.cx(), r.cy() + dy + 44., 14., Medium, INK, Side::Middle);
+                if hit { act = Some(Act::Edit(slot)); }
+                continue;
+            }
+            let heart = slot == SLOTS;
+            let plot = if heart { Plot::decode(HEART).unwrap() } else { made[slot].clone().unwrap() };
+            let ready = plot.buds() >= LEAST;
+            let (name, note) = if heart { ("Heart", "An example to change".into()) } else { (SLOT_NAMES[slot], self.store.best(Id::Mine(slot)).map_or(if ready { "Ready".into() } else { "Not finished".to_string() }, |b| fmt(b.score as f64))) };
+            let dots = self.map(plot.encode(), || plot.level(""));
+            if self.card(r, &dots, map_h, name, &note, true, None) {
+                if heart { self.store.mine[0] = HEART.into(); self.store.keep(); act = Some(Act::Intro(Id::Mine(0))); } else { act = Some(if ready { Act::Intro(Id::Mine(slot)) } else { Act::Edit(slot) }); }
+            }
+        }
+        if let Some(s) = first { if self.pill(side, y + h - 78., "Plant from a code") > 0. { act = Some(Act::Plant(s)); } }
+        y += h;
+        // ---- drops to choose
+        let (flowers, notes_done) = (self.store.flowers(), self.store.notes.count());
+        let per = ((wide + 10.) / 102.).floor().max(1.);
+        let dw = (wide - (per - 1.) * 10.) / per;
+        let h = 26. + 30.8 + 4. + 23.8 + 16. + (DROPS.len() as f32 / per).ceil() * 119. - 10. + 30.;
+        let note = match DROPS.iter().find(|q| q.at > flowers) { Some(q) => format!("{} more {} {}.", q.at - flowers, if q.at - flowers == 1 { "flower opens" } else { "flowers open" }, q.name), None if notes_done < 12 => "Field notes open the rest.".into(), None => "You have opened every one.".into() };
+        self.head(rect(0., y, vw, h), 0x1d5a6e, side, "Your drop", &note);
+        for (i, q) in DROPS.iter().enumerate() {
+            let r = rect(side + (i as f32 % per) * (dw + 10.), y + 100.6 + (i as f32 / per).floor() * 119., dw, 109.);
+            let (open, used) = (self.store.drop_open(i), i == self.store.drop);
+            let (hit, dy) = self.ui.plate(r, 16., if used { GOLD } else if open { CREAM } else { rgba(0xfff4df, 0.14) }, open, !open);
+            let c = if open { INK } else { CREAM };
+            if open { self.ui.glow(r.cx(), r.y + 33. + dy, 34., rgb(q.glow).fade(0.9), rgb(q.glow).fade(0.35)); }
+            self.ui.icon_grey(Icon::Drop(i), rect(r.cx() - 21., r.y + 12. + dy, 42., 42.), if open { WHITE } else { WHITE.fade(0.6) }, if open { 0. } else { 0.75 });
+            self.ui.text(q.name, r.cx(), r.y + 75. + dy, 17., Bold, c, Side::Middle);
+            let s = if open { if used { "In use".into() } else { "Use".into() } } else if q.notes > 0 { format!("{} notes", q.notes) } else { format!("{} flowers", q.at) };
+            self.ui.text(&s, r.cx(), r.y + 96. + dy, 14., Medium, c, Side::Middle);
+            if hit { self.store.drop = i; self.store.keep(); self.sound.pop(i as i64); }
+        }
+        y += h;
+        // ---- trials
+        let per = ((wide + 10.) / 270.).floor().max(1.) as usize;
+        let tw = (wide - (per as f32 - 1.) * 10.) / per as f32;
+        self.menu.trials_at = y - y0;
+        let words: Vec<(bool, String)> = TRIALS.iter().enumerate().map(|(k, t)| { let ok = self.store.trial_open(k); (ok, if ok { t.text.into() } else { format!("Opens at {} flowers", needs(k)) }) }).collect();
+        let room = tw - 28. - 46. - 30. - 24.;
+        let tall: Vec<f32> = words.chunks(per).map(|r| r.iter().map(|q| 18.7 + self.ui.wrap(&q.1, 14., Medium, room, false).len() as f32 * 17.5).fold(46., f32::max) + 19.).collect();
+        let h = 100.6 + tall.iter().map(|t| t + 10.).sum::<f32>() - 10. + 30.;
+        self.head(rect(0., y, vw, h), 0x7a3328, side, "Trials", &format!("Familiar gardens, stranger rules. Flowers open them, and you have {flowers}."));
+        let mut ry = y + 100.6;
+        for (k, (ok, s)) in words.iter().enumerate() {
+            let t = &TRIALS[k];
+            let r = rect(side + (k % per) as f32 * (tw + 10.), ry, tw, tall[k / per]);
+            let (hit, dy) = self.ui.plate(r, 16., if *ok { CREAM } else { rgba(0xfff4df, 0.14) }, *ok, !*ok);
+            let c = if *ok { INK } else { CREAM };
+            self.ui.image(Pic::Face(t.g, Face::Calm), rect(r.x + 14., r.cy() - 23. + dy, 46., 46.), [0., 0., 1., 1.], 0., WHITE.fade(if *ok { 1. } else { 0.35 }), 0.);
+            let ty = r.cy() - (18.7 + self.ui.wrap(s, 14., Medium, room, false).len() as f32 * 17.5) / 2. + dy;
+            let a = self.ui.stand(17., 18.7);
+            self.ui.text(t.name, r.x + 72., ty + a, 17., Bold, c, Side::Left);
+            lines(&mut self.ui, s, r.x + 72., ty + 18.7, room, 14., 17.5, Medium, c);
+            flower(&mut self.ui, self.store.best(Id::Trial(k)).is_some(), rect(r.x + r.w - 44., r.cy() - 15. + dy, 30., 30.), c);
+            if hit { act = Some(Act::Intro(Id::Trial(k))); }
+            if k % per == per - 1 { ry += tall[k / per] + 10.; }
+        }
+        y += h;
+        // ---- field notes
+        let room = tw - 28. - 46.;
+        let state: Vec<(bool, i64)> = notes::LIST.iter().map(|q| (self.store.notes.done(q), self.store.notes.have(q))).collect();
+        let size = |ui: &Ui, i: usize| { let q = &notes::LIST[i]; 21.25 + ui.wrap(q.text, 17., Medium, room, false).len() as f32 * 21.25 + if q.n > 1 && !state[i].0 { 35.5 } else { 0. } };
+        let tall: Vec<f32> = (0..notes::LIST.len()).collect::<Vec<_>>().chunks(per).map(|r| r.iter().map(|i| size(&self.ui, *i)).fold(34., f32::max) + 22.).collect();
+        let h = 100.6 + tall.iter().map(|t| t + 10.).sum::<f32>() - 10. + 30.;
+        self.head(rect(0., y, vw, h), 0x4a3a78, side, "Field notes", &format!("{notes_done} of {} written. Six and twelve notes each open a new drop.", notes::LIST.len()));
+        let mut ry = y + 100.6;
+        for (i, q) in notes::LIST.iter().enumerate() {
+            let (ok, have) = state[i];
+            let r = rect(side + (i % per) as f32 * (tw + 10.), ry, tw, tall[i / per]);
+            self.ui.fill(r, 16., if ok { CREAM } else { rgba(0xfff4df, 0.12) });
+            let c = if ok { INK } else { CREAM };
+            flower(&mut self.ui, ok, rect(r.x + 14., r.cy() - 17., 34., 34.), c);
+            let mut ty = r.cy() - size(&self.ui, i) / 2. + 1.;
+            let a = self.ui.stand(17., 21.25);
+            let x = r.x + 60.;
+            let nw = self.ui.text(q.name, x, ty + a, 17., Heavy, c, Side::Left);
+            if self.store.fresh.iter().any(|f| f == q.id) { let w = self.ui.width("New", 13., Heavy); self.ui.fill(rect(x + nw + 8., ty + 1., w + 14., 19.), 8., GOLD); self.ui.text("New", x + nw + 15., ty + a - 1., 13., Heavy, INK, Side::Left); }
+            ty += 21.25;
+            ty += lines(&mut self.ui, q.text, x, ty, room, 17., 21.25, Medium, c);
+            if q.n > 1 && !ok {
+                self.ui.fill(rect(x, ty + 7., room, 7.), 4., rgba(0x0a0528, 0.4));
+                if have > 0 { self.ui.fill(rect(x, ty + 7., (room * have as f32 / q.n as f32).max(7.), 7.), 4., GOLD); }
+                self.ui.text(&format!("{} of {}", fmt(have as f64), fmt(q.n as f64)), x, ty + 31., 14., Medium, c, Side::Left);
+            }
+            if i % per == per - 1 { ry += tall[i / per] + 10.; }
+        }
+        y += h;
+        // ---- settings
+        let set = [format!("Sound {}", on(self.store.sfx)), format!("Music {}", on(self.store.music)), format!("Graphics {}", if self.store.light { "light" } else { "full" }), format!("Full screen {}", on(self.store.full)), format!("Coral rings {}", on(self.store.marks)), if self.store.all { "All levels open".into() } else { "Levels open in order".into() }, "Quit".to_string()];
+        let widths: Vec<f32> = set.iter().map(|s| self.ui.width(s, 17., Bold) + 40.).collect();
+        let mut rows: Vec<(f32, Vec<usize>)> = vec![(-12., vec![])];
+        for (i, w) in widths.iter().enumerate() { if rows.last().unwrap().0 + w + 12. > vw - 32. { rows.push((-12., vec![])); } let l = rows.last_mut().unwrap(); l.0 += w + 12.; l.1.push(i); }
+        let h = 26. + rows.len() as f32 * 60. - 12. + 40.;
+        self.ui.fill(rect(0., y, vw, h.max(vh - y)), 0., rgb(0x1b1a47));
+        let mut pressed = None;
+        for (k, (w, items)) in rows.iter().enumerate() {
+            let mut x = vw / 2. - w / 2.;
+            for i in items { if self.ui.button(rect(x, y + 26. + k as f32 * 60., widths[*i], 48.), &set[*i], 17., Bold, DIM, CREAM, true) { pressed = Some(*i); } x += widths[*i] + 12.; }
+        }
+        y += h;
+        self.menu.tall = y - y0;
+        match pressed {
+            Some(0) => self.flip(false), Some(1) => self.flip(true),
+            Some(2) => { self.store.light = !self.store.light; self.store.pace = 0; self.store.keep(); self.new_detail = true; }
+            Some(3) => wish = Some(Wish::FullScreen), Some(4) => { self.store.marks = !self.store.marks; self.store.keep(); }
+            Some(5) => { self.store.all = !self.store.all; self.store.keep(); } Some(_) => wish = Some(Wish::Quit), None => {}
+        }
+        self.wishes.extend(wish);
+        // ---- a slim scroll bar, and following the keyboard
+        let ratio = vh / self.menu.tall.max(1.);
+        if ratio < 1. {
+            let (bar, most) = ((vh * ratio).max(48.), self.menu.tall - vh);
+            let at = self.menu.scroll / most * (vh - bar);
+            let m = self.ui.at.back(self.ui.input.mouse);
+            if self.ui.input.pressed && m[0] > vw - 16. && self.dialog.is_none() { self.menu.drag = Some(if (at..at + bar).contains(&m[1]) { m[1] - at } else { bar / 2. }); }
+            if !self.ui.input.down { self.menu.drag = None; }
+            if let Some(d) = self.menu.drag { self.menu.to = ((m[1] - d) / (vh - bar)).clamp(0., 1.) * most; self.menu.scroll = self.menu.to; }
+            let over = m[0] > vw - 16. || self.menu.drag.is_some();
+            self.ui.fill(rect(vw - if over { 11. } else { 8. }, at + 3., if over { 8. } else { 5. }, bar - 6.), 4., rgba(0xfff4df, if over { 0.75 } else { 0.4 }));
+        }
+        if self.ui.focus != self.menu.focus {
+            self.menu.focus = self.ui.focus;
+            if let Some(r) = self.ui.focus_at.filter(|_| self.dialog.is_none()) { let (u, m) = (self.u, &mut self.menu); let (a, b) = (r.y / u, r.low() / u); if a < 20. || b > vh - 20. { m.to = (m.scroll + a - (vh - (b - a)) / 2.).max(0.); } }
+        }
+        if let Some(y) = goto { self.menu.to = y; }
+        if let Some(a) = act { self.act(a); }
+    }
+    fn head(&mut self, r: Rect, c: u32, side: f32, title: &str, note: &str) {
+        self.ui.fill(rect(r.x, r.y, r.w, r.h + 1.), 0., rgb(c));
+        let (a, b) = (self.ui.stand(28., 30.8), self.ui.stand(17., 23.8));
+        self.ui.text(title, side, r.y + 26. + a, 28., Heavy, CREAM, Side::Left); self.ui.text(note, side, r.y + 60.8 + b, 17., Medium, CREAM, Side::Left);
+    }
+    /// A quiet button. Returns its width when clicked, 0 otherwise.
+    fn pill(&mut self, x: f32, y: f32, s: &str) -> f32 { let w = self.ui.width(s, 17., Bold) + 40.; if self.ui.button(rect(x, y, w, 48.), s, 17., Bold, DIM, CREAM, true) { w } else { 0. } }
+    #[allow(clippy::too_many_arguments)]
+    fn card(&mut self, r: Rect, dots: &[Dot], map_h: f32, name: &str, note: &str, open: bool, stars: Option<u8>) -> bool {
+        if r.low() < -20. || r.y > self.menu.vh + 20. { return self.ui.press(r, open).0; }
+        let (hit, dy) = self.ui.plate(r, 16., if open { CREAM } else { rgba(0x180e38, 0.62) }, open, !open);
+        let c = if open { INK } else { CREAM };
+        draw_map(&mut self.ui, dots, rect(r.x + 8., r.y + 8. + dy, r.w - 16., map_h), !open);
+        let y = r.y + 15. + map_h + dy;
+        let (a, b) = (self.ui.stand(17., 18.7), self.ui.stand(14., 15.4));
+        self.ui.text(name, r.x + 11., y + a, 17., Bold, c, Side::Left); self.ui.text(note, r.x + 11., y + 18.7 + b, 14., Medium, c, Side::Left);
+        if let Some(s) = stars { for i in 0..3 { flower(&mut self.ui, s >> i & 1 == 1, rect(r.x + 11. + i as f32 * 25., r.low() - 33. + dy, 22., 22.), c); } }
+        hit
+    }
+    fn flip(&mut self, music: bool) { if music { self.store.music = !self.store.music; } else { self.store.sfx = !self.store.sfx; } self.store.keep(); self.sound.on(self.store.sfx, self.store.music); }
+
+    // ---------- cards ----------
+    pub(crate) fn open(&mut self, d: Dialog) { self.dialog = Some(d); self.paused = true; self.ui.focus = None; }
+    pub(crate) fn intro(&mut self, id: Id) {
+        let l = self.store.level(id);
+        let mut g = if l.trial.is_some() { l.trial.unwrap().g } else { self.store.pick.get(&String::from(id)).copied().unwrap_or(l.world) };
+        if l.trial.is_none() && !self.store.gardener_open(g) { g = 0; }
+        let seed = self.seed();
+        let mut game = Game::new(l.clone(), g, seed);
+        self.shown = 0.;
+        let title = Part::Title(l.name.clone());
+        let start = row(&[(Act::Menu, "Gardens"), (Act::Start, "Start")]);
+        let pick = self.store.gardener_open(1);
+        let mut d;
+        if l.wild > 0 {
+            let r = self.store.run.clone().expect("a run is on");
+            game.drops = r.drops; game.gardener = r.g;
+            d = Dialog::new(vec![title, Part::Text(format!("{} coral buds, {} drops", game.coral_total, game.drops)), Part::Big(fmt(r.total as f64), 46.), start]);
+        } else if let Some(t) = l.trial {
+            let q = &GARDENERS[t.g];
+            d = Dialog::new(vec![title, Part::Big(t.text.into(), 25.), Part::Who(t.g, format!("{} {}. You have {} drops.{}", q.name, q.text, t.drops, if t.no_snail { " The snail has the day off." } else { "" })), start]);
+        } else if let Id::Mine(s) = id {
+            let mut p = vec![title, Part::Text(format!("{} coral buds among {}. They hide somewhere new each time.", game.coral_total, game.pegs.len()))];
+            if pick { p.push(Part::Pick); }
+            p.extend([Part::Power, row(&[(Act::Edit(s), "Change it"), (Act::Share(s), "Share"), (Act::ToRemove(s), "Remove")]), start]);
+            d = Dialog::new(p); d.pick = (g, Some(id));
+        } else {
+            if id == Id::Stock(0) && self.store.best(id).is_none() && !self.store.tips.contains_key("aim") { self.show(id, game); return self.begin(); } // the very first game starts right away
+            let b = self.store.stars(id);
+            let help = self.store.fails.get(&String::from(id)).copied().unwrap_or(0) >= 2;
+            if help { game.drops += 2; }
+            let mut p = vec![title, Part::Goals([(b & 1 > 0, format!("Bloom all {} coral buds", game.coral_total)), (b & 2 > 0, "Finish with 3 drops to spare".into()), (b & 4 > 0, format!("Score {}", fmt(l.points as f64)))])];
+            if help { p.push(Part::Bold("Two extra drops this time. You are close.".into())); }
+            if pick { p.push(Part::Pick); }
+            p.extend([Part::Power, start]);
+            d = Dialog::new(p); d.pick = (g, Some(id));
+        }
+        self.show(id, game); self.open(d);
+    }
+    fn wild_intro(&mut self) {
+        let g = if self.store.gardener_open(self.store.wild_g) { self.store.wild_g } else { 0 };
+        let on = self.store.run.as_ref().filter(|r| r.s.is_some() || r.n > 0).map(|r| r.n);
+        let mut p = vec![Part::Title("Endless".into()), Part::Text("Every garden is new, and each is harder than the last. Drops you save come with you, plus five more.".into())];
+        if let Some(w) = self.store.wild { p.push(Part::Bold(format!("Best run: {}, {}", count(w.n, "garden", "gardens"), fmt(w.score as f64)))); }
+        if self.store.gardener_open(1) { p.push(Part::Pick); }
+        p.push(Part::Power);
+        match on { Some(n) => p.extend([row(&[(Act::Close, "Back"), (Act::Restart, "New run")]), Part::Row(vec![(Act::CarryOn, format!("Carry on, garden {}", n + 1))])]), None => p.push(row(&[(Act::Close, "Back"), (Act::Restart, "Start")])) }
+        let mut d = Dialog::new(p); d.pick = (g, None);
+        self.open(d);
+    }
+    pub(crate) fn pause(&mut self) {
+        if self.editing.is_some() || self.dialog.is_some() || self.screen != Screen::Game || matches!(self.g().phase, Phase::Won | Phase::Lost) { return; }
+        let wild = self.g().level.wild > 0;
+        self.open(Dialog::new(vec![Part::Title("Paused".into()), Part::Toggles, row(&[(Act::Menu, "Gardens"), (Act::Pause, if wild { "New run" } else { "Restart" })]), row(&[(Act::Start, "Keep playing")])]));
+    }
+    /// The card at the end of a garden.
+    pub(crate) fn result(&mut self) {
+        let g = self.game.as_ref().unwrap();
+        let (won, score, left) = (g.phase == Phase::Won, g.score as f64, g.coral_left() as i64);
+        let (full, trial, wild, tally, drops) = (g.full, g.trial, g.level.wild > 0, g.tally, g.drops_left as i64);
+        let (points, own) = (g.level.points as f64, g.level.daily.is_some() || g.level.mine);
+        if !won { self.sound.chime(false); }
+        if let Some(t) = trial {
+            let Id::Trial(k) = self.id else { return };
+            let next = won && k + 1 < TRIALS.len() && self.store.trial_open(k + 1);
+            let got = if t.goal == Goal::Clear { format!("{} still asleep", count(left, "coral bud", "coral buds")) } else { format!("{}: {} of {}", if t.goal == Goal::Catch { "Caught" } else { "Best drop" }, fmt(tally.get(t.goal) as f64), fmt(t.n as f64)) };
+            let mut p = vec![Part::Title(if won { "Trial passed!" } else { "Not this time" }.into()), Part::Text(t.text.into()), Part::Big(if won && t.goal == Goal::Clear { fmt(score) } else { got }, 25.)];
+            if won && !self.repeat { p.push(Part::Text("A new flower for your garden.".into())); }
+            if won { p.extend(self.opened()); }
+            p.push(if next { row(&[(Act::Menu, "Gardens"), (Act::Intro(self.id), "Again"), (Act::Intro(Id::Trial(k + 1)), "Next trial")]) } else { row(&[(Act::Menu, "Gardens"), (Act::Intro(self.id), if won { "Again" } else { "Try again" })]) });
+            return self.open(Dialog::new(p).crowned(if won { Face::Glad } else { Face::Low }));
+        }
+        if wild {
+            let mut r = self.store.run.take().expect("a run is on");
+            r.total += g.score;
+            let total = Part::Big(fmt(r.total as f64), 46.);
+            if won {
+                r.n += 1; r.s = None; r.drops = (drops as i32 + 5).min(15);
+                let id = Id::Wild(r.n);
+                let text = format!("{} cleared. You carry {} drops.", count(r.n, "garden", "gardens"), r.drops);
+                self.store.run = Some(r); self.store.resume = Some(Resume { id, s: None }); self.store.keep();
+                return self.open(Dialog::new(vec![Part::Title(if full { "Every last bud!" } else { "Onwards!" }.into()), total, Part::Text(text), row(&[(Act::Intro(id), "Next garden")])]).crowned(Face::Glad));
+            }
+            let old = self.store.wild.unwrap_or_default();
+            let best = r.total > old.score;
+            self.store.wild = Some(Record { score: old.score.max(r.total), n: old.n.max(r.n) }); self.store.resume = None; self.store.wild_g = r.g; self.store.keep();
+            let mut d = Dialog::new(vec![Part::Title(if best && old.score > 0 { "Your best run yet" } else { "The run ends here" }.into()), total, Part::Text(format!("{} cleared", count(r.n, "garden", "gardens"))), row(&[(Act::Menu, "Gardens"), (Act::Restart, "New run")])]).crowned(if best { Face::Glad } else { Face::Low });
+            d.pick.0 = r.g;
+            return self.open(d);
+        }
+        if won {
+            let last = self.id == Id::Stock(LEVEL_COUNT - 1);
+            let mut p = vec![Part::Title(if full { "Every last bud!" } else if last { "The whole garden is awake" } else { "Full bloom!" }.into()), Part::Score(score), Part::Text(format!("{}{} left{}", if self.record { "Your new best. " } else { "" }, count(drops, "drop", "drops"), if full { ", plus 50,000 for a clean sweep" } else { "" }))];
+            p.extend(self.opened());
+            let s = self.stars;
+            p.push(Part::Goals([(s & 1 > 0, "All coral buds bloomed".into()), (s & 2 > 0, "3 drops to spare".into()), (s & 4 > 0, format!("Score {}", fmt(points)))]));
+            let mut b = vec![(Act::Menu, "Gardens"), (Act::Intro(self.id), "Again")];
+            let next = matches!(self.id, Id::Stock(_)) && !own && !last;
+            if let (Id::Stock(i), true) = (self.id, next) { b.push((Act::Intro(Id::Stock(i + 1)), "Next garden")); }
+            p.push(row(&b));
+            let mut d = Dialog::new(p).crowned(Face::Glad); d.win = true; d.main = next;
+            self.open(d);
+        } else {
+            self.store.advice = (self.store.advice + 1) % ADVICE.len();
+            let tip = ADVICE[self.store.advice];
+            self.open(Dialog::new(vec![Part::Title(if left <= 3 { "So close!" } else { "Out of drops" }.into()), Part::Text(format!("{} still asleep", count(left, "coral bud", "coral buds"))), Part::Big(fmt(score), 46.), Part::Advice(tip.into()), row(&[(Act::Menu, "Gardens"), (Act::Intro(self.id), "Try again")])]).crowned(Face::Low));
+        }
+    }
+    /// Anything the new flowers unlocked.
+    fn opened(&self) -> Option<Part> {
+        let (b, n) = (self.flowers_before, self.store.flowers());
+        let mut a: Vec<String> = DROPS.iter().filter(|q| q.at > b && q.at <= n).map(|q| format!("the {} drop", q.name)).collect();
+        a.extend(TRIALS.iter().enumerate().filter(|(k, _)| needs(*k) > b && needs(*k) <= n).map(|(_, t)| format!("the {} trial", t.name)));
+        let last = a.pop()?;
+        Some(Part::Bold(format!("You opened {}.", if a.is_empty() { last } else { format!("{} and {last}", a.join(", ")) })))
+    }
+    fn code(&mut self, slot: usize, blank: bool) {
+        let say = if blank { "Paste the code of a garden someone made." } else { "Send this code to a friend. They can paste it under My gardens." };
+        let b = if blank { row(&[(Act::Close, "Back"), (Act::Paste, "Paste"), (Act::Plant(slot), "Plant it")]) } else { row(&[(Act::Intro(Id::Mine(slot)), "Back"), (Act::Copy, "Copy")]) };
+        let mut d = Dialog::new(vec![Part::Title(if blank { "Plant from a code" } else { "Share this garden" }.into()), Part::Text(say.into()), Part::Code, Part::Say, b]);
+        d.typing = blank; d.read_only = !blank;
+        if !blank { d.code = self.store.mine[slot].clone(); }
+        self.open(d);
+    }
+    /// Escape: the harmless way out of a card.
+    pub(crate) fn escape(&mut self) {
+        let d = self.dialog.as_ref().unwrap();
+        let acts = |p: &Part| if let Part::Row(b) = p { b.iter().map(|q| q.0).collect() } else { vec![] };
+        let all: Vec<Act> = d.parts.iter().flat_map(acts).collect();
+        let a = if all.contains(&Act::Close) { Act::Close } else if all.contains(&Act::Pause) { Act::Start } else if d.read_only || matches!(all.first(), Some(Act::Remove(_))) { *all.iter().find(|a| matches!(a, Act::Intro(_))).unwrap_or(&Act::Menu) } else { Act::Menu };
+        self.act(a);
+    }
+    pub(crate) fn act(&mut self, a: Act) {
+        match a {
+            Act::Menu => self.open_menu(),
+            Act::Close => self.dialog = None,
+            Act::Start => self.begin(),
+            Act::Intro(id) => self.intro(id),
+            Act::Resume => { if let Some(r) = self.store.resume.clone() { if self.resume(r) { return; } } let n = self.next_level(); self.intro(Id::Stock(n)); }
+            Act::Edit(s) => self.edit(s),
+            Act::Share(s) => self.code(s, false),
+            Act::ToRemove(s) => self.open(Dialog::new(vec![Part::Title("Remove this garden?".into()), Part::Text("It cannot be brought back unless you kept its code.".into()), row(&[(Act::Remove(s), "Remove"), (Act::Intro(Id::Mine(s)), "Keep it")])])),
+            Act::Remove(s) => { self.store.mine[s].clear(); self.forget(Id::Mine(s)); self.store.keep(); self.open_menu(); let at = self.menu.mine_at; self.menu.to = at; self.menu.scroll = at; }
+            Act::NewRun => self.wild_intro(),
+            Act::Restart => { let (seed, g) = (self.seed(), self.dialog.as_ref().map_or(0, |d| d.pick.0)); self.store.run = Some(Run { seed, n: 0, total: 0, drops: 10, g, s: None }); self.store.resume = None; self.store.keep(); self.intro(Id::Wild(0)); }
+            Act::CarryOn => { let Some(r) = self.store.run.clone() else { return }; let id = Id::Wild(r.n); if r.s.is_none() || !self.resume(Resume { id, s: r.s }) { self.intro(id); } }
+            Act::Pause => { self.store.resume = None; self.store.keep(); if self.g().level.wild > 0 { self.open_menu(); self.wild_intro(); } else { self.intro(self.id); } }
+            Act::Sound => self.flip(false),
+            Act::Music => self.flip(true),
+            Act::Paste => self.typed(&Key::Paste),
+            Act::Copy => self.typed(&Key::Copy),
+            Act::Plant(s) => {
+                let Some(d) = self.dialog.as_mut().filter(|d| d.typing) else { return self.code(s, true) };
+                match Plot::decode(&d.code).filter(|p| p.buds() >= LEAST && p.sound()) { Some(p) => { self.store.mine[s] = p.encode(); self.store.keep(); self.intro(Id::Mine(s)); } None => d.say = "That is not a garden code. Check that all of it was copied.".into() }
+            }
+        }
+    }
+    /// Typing and the clipboard, for garden codes.
+    pub(crate) fn typed(&mut self, k: &Key) {
+        let Some(d) = &mut self.dialog else { return };
+        match k {
+            Key::Copy if d.read_only => { let ok = arboard::Clipboard::new().and_then(|mut c| c.set_text(d.code.clone())).is_ok(); d.say = if ok { "Copied." } else { "The clipboard is busy. Try again." }.into(); }
+            Key::Paste if d.typing => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) { Ok(t) => { d.code = t.chars().filter(|c| c.is_ascii_graphic()).take(1300).collect(); d.say.clear(); } Err(_) => d.say = "There is no text to paste.".into() },
+            Key::Letter(c) if d.typing && c.is_ascii_alphanumeric() && d.code.len() < 1300 => { d.code.push(*c); d.say.clear(); }
+            Key::Erase if d.typing => { d.code.pop(); d.say.clear(); }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn draw_dialog(&mut self, stage: &mut Stage, real: f64) {
+        let mut d = self.dialog.take().unwrap();
+        d.age += real;
+        let crown = d.crown.map(|f| (self.game.as_ref().map_or(0, |g| g.gardener), f));
+        if let Some((g, f)) = crown { let p = Pic::Face(g, f); if !self.ui.has(p) { let t = stage.portrait(g, f, 256); self.ui.hold(&stage.gpu, p, &t.create_view(&Default::default())); } }
+        let page = self.page();
+        let (vw, vh) = (self.ui.size[0] / page.k, self.ui.size[1] / page.k);
+        self.ui.fill(rect(0., 0., vw, vh), 0., rgba(0x12081f, 0.55));
+        let wide = 400f32.min(vw - 28.);
+        let tall = crown.is_some() && vh > 620.;
+        let heights: Vec<f32> = d.parts.iter().map(|p| self.part(p, &d, wide - 40., None).0).collect();
+        let h = heights.iter().sum::<f32>() + 44. + if tall { 28. } else { 0. };
+        // springs up from just below its place
+        let u = if self.calm { 1. } else { (d.age / 0.34).min(1.) as f32 };
+        let k = 1. + 2.2 * (u - 1.).powi(3) + 1.2 * (u - 1.).powi(2);
+        let z = 0.94 + 0.06 * k;
+        let (cx, cy) = (vw / 2., vh / 2. + if tall { 32. } else { 0. } + (1. - k) * 26.);
+        self.ui.at = crate::ui::Place { k: page.k * z, x: page.x + (cx - cx * z) * page.k, y: page.y + (cy - cy * z) * page.k };
+        self.ui.alpha = (u * 2.).min(1.);
+        let r = rect(cx - wide / 2., cy - h / 2., wide, h);
+        self.ui.fill(rect(r.x, r.y + 8., r.w, r.h), 26., rgba(0x14051e, 0.4)); self.ui.fill(r, 26., CREAM);
+        if let Some((g, f)) = crown.filter(|_| tall) { // the gardener looks over the top of the card
+            let t = (d.age * if self.calm { 0. } else { 1. }) as f32;
+            let dy = match f { Face::Glad => -17. * (t / 1.1 * std::f32::consts::PI).sin().abs(), Face::Low => 5. + 1.5 * (1. - (t / 3.4 * std::f32::consts::TAU).cos()), _ => 0. };
+            let b = rect(cx - 62., r.y - 74. + dy, 124., 124.);
+            self.ui.image(Pic::Face(g, f), rect(b.x, b.y + 5., b.w, b.h), [0., 0., 1., 1.], 0., Ink([0., 0., 0., 0.22]), 0.);
+            self.ui.image(Pic::Face(g, f), b, [0., 0., 1., 1.], 0., WHITE, 0.);
+        }
+        let mut y = r.y + 24. + if tall { 28. } else { 0. };
+        let mut act = None;
+        for (p, h) in d.parts.iter().zip(heights) { let a = self.part(p, &d, wide - 40., Some((r.x + 20., y))).1; act = act.or(a); y += h; }
+        self.ui.alpha = 1.;
+        // flowers pop in one by one after a win
+        if d.win { while d.popped < 3 && d.age > 0.52 + d.popped as f64 * 0.26 { if self.stars >> d.popped & 1 == 1 { self.sound.pop(d.popped as i64 * 2 + 1); } d.popped += 1; } }
+        if act.is_none() && self.ui.input.enter && self.ui.focus.is_none() { if let Some(Part::Row(b)) = d.parts.iter().rev().find(|p| matches!(p, Part::Row(_))) { act = b.last().map(|q| Pressed::Act(q.0)); } }
+        match act {
+            Some(Pressed::Gardener(g)) => {
+                d.pick.0 = g;
+                match d.pick.1 { Some(id) => { self.store.pick.insert(id.into(), g); if let Some(q) = &mut self.game { q.gardener = g; } } None => self.store.wild_g = g }
+                self.store.keep(); self.dialog = Some(d);
+            }
+            Some(Pressed::Act(a)) => { self.dialog = Some(d); self.act(a); }
+            None => self.dialog = Some(d),
+        }
+    }
+    /// Measures one part of a card and, given a place, draws it.
+    fn part(&mut self, p: &Part, d: &Dialog, w: f32, at: Option<(f32, f32)>) -> (f32, Option<Pressed>) {
+        let ui = &mut self.ui;
+        let mut hit = None;
+        let block = |ui: &mut Ui, s: &str, size: f32, high: f32, gap: f32, weight: Weight, even: bool| {
+            let l = ui.wrap(s, size, weight, w, even);
+            if let Some((x, y)) = at { for (i, t) in l.iter().enumerate() { let y = y + gap + i as f32 * high + ui.stand(size, high); ui.text(t, x + w / 2., y, size, weight, INK, Side::Middle); } }
+            gap + l.len() as f32 * high
+        };
+        let h = match p {
+            Part::Title(s) => block(ui, s, 32., 33.6, 0., Heavy, true),
+            Part::Text(s) => block(ui, s, 17., 23.8, 6., Medium, false),
+            Part::Bold(s) => block(ui, s, 17., 23.8, 6., Bold, false),
+            Part::Advice(s) => { if let Some((x, y)) = at { ui.fill(rect(x, y + 12., w, 2.), 0., rgba(0x2a1c33, 0.14)); } block(ui, s, 17., 23.8, 26., Medium, true) }
+            Part::Big(s, size) => block(ui, s, *size, size * 1.1, 10., Heavy, true),
+            Part::Score(n) => { let u = if self.calm || *n < 100. { 1. } else { (d.age / 0.9).min(1.) }; block(ui, &fmt(n * (1. - (1. - u).powi(3))), 46., 50.6, 10., Heavy, false) }
+            Part::Goals(g) => {
+                if let Some((x, y)) = at { for (i, (on, s)) in g.iter().enumerate() {
+                    let cy = y + 16. + i as f32 * 36. + 14.;
+                    let u = if d.win && !self.calm { ((d.age - 0.5 - i as f64 * 0.26) / 0.42).clamp(0., 1.) as f32 } else { 1. };
+                    let k = if u <= 0. { 0. } else { 1. + 2.7 * (u - 1.).powi(3) + 1.7 * (u - 1.).powi(2) };
+                    flower(ui, *on, rect(x + 14. - 14. * k, cy - 14. * k, 28. * k, 28. * k), INK);
+                    ui.text(s, x + 38., cy - 11.9 + ui.stand(17., 23.8), 17., Medium, INK, Side::Left);
+                } }
+                132.
+            }
+            Part::Who(g, s) => {
+                let l = ui.wrap(s, 17., Medium, w - 74., false);
+                let h = (l.len() as f32 * 23.8).max(64.);
+                if let Some((x, y)) = at { ui.image(Pic::Face(*g, Face::Calm), rect(x, y + 16. + h / 2. - 32., 64., 64.), [0., 0., 1., 1.], 0., WHITE, 0.); let ty = y + 16. + (h - l.len() as f32 * 23.8) / 2. + ui.stand(17., 23.8); for (i, t) in l.iter().enumerate() { ui.text(t, x + 74., ty + i as f32 * 23.8, 17., Medium, INK, Side::Left); } }
+                h + 32.
+            }
+            Part::Pick => {
+                let c = (w - 20.) / 6.;
+                let k = (c - 4.).min(56.);
+                let h = k + 14. + 15.4;
+                if let Some((x, y)) = at { for (i, q) in GARDENERS.iter().enumerate() {
+                    let on = self.store.gardener_open(i);
+                    let r = rect(x + (i % 6) as f32 * (c + 4.), y + 14. + (i / 6) as f32 * (h + 4.), c, h);
+                    let old = ui.alpha; if !on { ui.alpha *= 0.4; }
+                    let (press, dy) = ui.plate(r, 12., if d.pick.0 == i { GOLD } else { BEIGE }, on, false);
+                    ui.image(Pic::Face(i, Face::Calm), rect(r.cx() - k / 2., r.y + 6. + dy, k, k), [0., 0., 1., 1.], 0., WHITE, 0.);
+                    let b = ui.stand(14., 15.4);
+                    ui.text(q.name, r.cx(), r.y + 6. + k + b + dy, 14., Bold, INK, Side::Middle);
+                    ui.alpha = old;
+                    if press { hit = Some(Pressed::Gardener(i)); }
+                } }
+                14. + 2. * h + 4.
+            }
+            Part::Power => { let q = &GARDENERS[d.pick.0]; block(ui, &format!("Hit a green star bud: {} {}.", q.name, q.text), 17., 23.8, 10., Medium, false).max(58.) }
+            Part::Toggles => { let (a, b) = (format!("Sound {}", on(self.store.sfx)), format!("Music {}", on(self.store.music))); let q = row(&[(Act::Sound, &a), (Act::Music, &b)]); return self.buttons(&q, false, w, at); }
+            Part::Row(_) => { let last = d.main && d.parts.last() == Some(p); return self.buttons(p, last, w, at); }
+            Part::Code => {
+                if let Some((x, y)) = at {
+                    let r = rect(x, y + 12., w, 156.);
+                    ui.fill(r, 12., rgb(0xc9b18f)); ui.fill(r.inset(2.), 10., rgb(0xfffaf0));
+                    let mut rows = vec![String::new()];
+                    for c in d.code.chars() { let l = rows.last_mut().unwrap(); l.push(c); if ui.width(l, 14., Medium) > w - 30. { rows.push(String::new()); } }
+                    if d.typing && d.age % 1. < 0.55 { rows.last_mut().unwrap().push('|'); }
+                    let skip = rows.len().saturating_sub(7);
+                    ui.within(r.inset(4.), |ui| for (i, t) in rows.iter().skip(if d.typing { skip } else { 0 }).enumerate() { let y = r.y + 10. + i as f32 * 19. + ui.stand(14., 19.); ui.text(t, r.x + 12., y, 14., Medium, INK, Side::Left); });
+                }
+                168.
+            }
+            Part::Say => block(ui, &d.say, 17., 23.8, 6., Bold, false),
+        };
+        (h, hit)
+    }
+    /// A row of buttons, each at least as wide as its words.
+    fn buttons(&mut self, p: &Part, main: bool, w: f32, at: Option<(f32, f32)>) -> (f32, Option<Pressed>) {
+        let Part::Row(b) = p else { return (0., None) };
+        let n = b.len();
+        let style = |i: usize| if main && i == n - 1 { (22., Heavy, CORAL, DARK) } else { (17., Bold, BEIGE, INK) };
+        let pad = if n > 2 { 8. } else { 20. };
+        let need: Vec<f32> = b.iter().enumerate().map(|(i, q)| self.ui.width(&q.1, style(i).0, style(i).1) + pad * 2.).collect();
+        let room = w - 10. * (n as f32 - 1.);
+        let even = room / n as f32;
+        // give every button the same width, unless one needs more
+        let mut widths = vec![even; n];
+        if need.iter().any(|q| *q > even) { let total: f32 = need.iter().sum(); for i in 0..n { widths[i] = need[i] + (room - total) / n as f32; } }
+        let mut hit = None;
+        if let Some((mut x, y)) = at { for (i, q) in b.iter().enumerate() { let (size, weight, c, ink) = style(i); if self.ui.button(rect(x, y + 14., widths[i], 48.), &q.1, size, weight, c, ink, false) { hit = Some(Pressed::Act(q.0)); } x += widths[i] + 10.; } }
+        (62., hit)
+    }
+}
+enum Pressed { Act(Act), Gardener(usize) }
+fn on(b: bool) -> &'static str { if b { "on" } else { "off" } }
