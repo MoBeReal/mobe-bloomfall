@@ -323,6 +323,7 @@ impl App {
             Event::Plip { x, y } => { self.sound.plip((x / 54.) as i64); self.fx.puff(x, y, 9., Puff { dir: UP, wide: 1.2, sp: 120., g: 300., s: 6., life: 0.6, col: tint(8), ..p }); }
             Event::Ripple { y } => for i in 0..10 { let x = 20. + i as f64 * 40.; self.fx.ring(x, y, -(x - 200.).abs() / 900., 0x9ff5ff, false); },
             Event::Bounce { x, y, c } => { self.marks.cap[c] = clock; self.sound.boing(); self.fx.burst(x, y, PegKind::Bonus, 5, 90.); self.fx.puff(x, y, 10., Puff { sp: 120., drag: 3., star: 0.4, s: 7., life: 0.7, col: &tone(PegKind::Bonus).glow, ..p }); }
+            Event::Net { x } => { self.sound.boing(); self.fx.text(x, 640., "Springy moss!", 20., 0xc8ff8a, 1.4); self.fx.burst(x, 680., PegKind::Power, 12, 90.); self.fx.puff(x, 684., 26., Puff { over: 40., dir: UP, wide: 1.4, sp: 210., g: 160., col: &tone(PegKind::Power).glow, ..p }); }
             Event::Pad { x } => { self.sound.boing(); self.fx.burst(x, 632., PegKind::Power, 8, 90.); self.fx.puff(x, 632., 12., Puff { dir: UP, wide: 2., sp: 130., g: 120., col: &tone(PegKind::Power).glow, ..p }); }
             Event::Clear { p: i } => { let q = g!().pegs[i]; self.fx.burst(q.p.x, q.p.y, q.kind, 5, 90.); self.sound.pop(0); }
             Event::Finale { p: i } => {

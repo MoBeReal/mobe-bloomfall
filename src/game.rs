@@ -207,6 +207,8 @@ pub enum Event {
     Plip { x: f64, y: f64 },
     Bounce { x: f64, y: f64, c: usize },
     Pad { x: f64 },
+    /// The moss threw a missed drop back up.
+    Net { x: f64 },
     Clear { p: usize },
     Finale { p: usize },
     Pot { i: usize, x: f64, pts: i64 },
@@ -250,6 +252,9 @@ pub struct Game {
     pub full: bool,
     pub glowing: bool,
     pub shot_t: f64,
+    pub gifts: Gifts,
+    /// Missed drops the moss will still throw back.
+    net: i64,
     r: Rng,
     ids: u32,
     trio: i32,
@@ -262,6 +267,47 @@ pub struct Game {
     cracks: i64,
     strung: Vec<f64>,
     bulk: bool,
+}
+
+/// After each garden of an endless run the player picks one of three gifts, which lasts for the rest of the run.
+pub struct Gift { pub id: &'static str, pub name: &'static str, pub text: &'static str, pub max: i64 }
+const fn gift(id: &'static str, name: &'static str, text: &'static str, max: i64) -> Gift { Gift { id, name, text, max } }
+pub const GIFTS: [Gift; 9] = [
+    gift("drops", "Full can", "3 more drops, right now", 99),
+    gift("pot", "Wide pot", "The snail carries a wider pot", 3),
+    gift("green", "Green thumb", "One more green star bud in every garden", 3),
+    gift("glow", "Firefly friend", "The firefly comes every second drop", 1),
+    gift("gold", "Golden hour", "Buds are worth a quarter more", 4),
+    gift("purple", "Purple patch", "One more purple bud at a time", 2),
+    gift("sleep", "Light sleepers", "Two fewer coral buds to wake", 3),
+    gift("net", "Springy moss", "One missed drop per garden bounces back up", 2),
+    gift("guest", "A new face", "", 99), // another gardener takes over
+];
+/// How many of each gift the player has, in the order of `GIFTS`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Gifts(pub [i64; GIFTS.len()]);
+impl Gifts {
+    pub const DROPS: usize = 0;
+    pub const GUEST: usize = 8;
+    fn pot(&self) -> i64 { self.0[1] }
+    fn green(&self) -> i64 { self.0[2] }
+    fn glow(&self) -> bool { self.0[3] > 0 }
+    fn gold(&self) -> i64 { self.0[4] }
+    fn purple(&self) -> i64 { self.0[5] }
+    fn sleep(&self) -> i64 { self.0[6] }
+    fn net(&self) -> i64 { self.0[7] }
+}
+/// The three on offer after garden n, and the gardener who offers to take over. The same run always offers the same ones.
+pub fn offer(seed: i64, n: i64, have: &Gifts, gardener: usize, ready: &[usize]) -> (Vec<usize>, Option<usize>) {
+    let mut r = Rng::new((seed as i32 ^ (n * 7907 + 77) as i32) as i64);
+    let others: Vec<usize> = ready.iter().copied().filter(|g| *g != gardener).collect();
+    let mut pool: Vec<usize> = (0..GIFTS.len()).filter(|&i| have.0[i] < GIFTS[i].max && (i != Gifts::GUEST || !others.is_empty())).collect();
+    let mut out = vec![];
+    while out.len() < 3 && !pool.is_empty() {
+        out.push(pool.remove((r.next() * pool.len() as f64) as usize));
+    }
+    let guest = out.contains(&Gifts::GUEST).then(|| others[(r.next() * others.len() as f64) as usize]);
+    (out, guest)
 }
 
 fn thick_peg(h: f64) -> f64 {
@@ -372,7 +418,8 @@ pub struct Trace {
 }
 
 impl Game {
-    pub fn new(level: Level, gardener: usize, seed: i64) -> Game {
+    pub fn new(level: Level, gardener: usize, seed: i64) -> Game { Game::gifted(level, gardener, seed, Gifts::default()) }
+    pub fn gifted(level: Level, gardener: usize, seed: i64, gifts: Gifts) -> Game {
         let bed = level.make();
         let holes = bed.holes;
         let caps: Vec<Cap> = bed.caps.iter().map(|c| Cap { p: Place::new(c.x, c.y, 0., c.m), r: c.r }).collect();
@@ -409,11 +456,14 @@ impl Game {
             ids.swap(i, j);
         }
         let want = if level.share > 0. { round(n as f64 * level.share) as usize } else { level.coral };
-        let coral_total = want.min(n.saturating_sub(6));
+        let mut coral_total = want.min(n.saturating_sub(6));
+        if gifts.sleep() > 0 {
+            coral_total = coral_total.saturating_sub(2 * gifts.sleep() as usize).max(5);
+        }
         for &i in &ids[..coral_total] {
             pegs[i].kind = PegKind::Coral;
         }
-        for i in ids[coral_total..].iter().copied().filter(|&i| pegs[i].p.y > 230.).take(2).collect::<Vec<_>>() {
+        for i in ids[coral_total..].iter().copied().filter(|&i| pegs[i].p.y > 230.).take(2 + gifts.green() as usize).collect::<Vec<_>>() {
             pegs[i].kind = PegKind::Power;
         }
         if level.frost > 0. {
@@ -455,6 +505,8 @@ impl Game {
             full: false,
             glowing: false,
             shot_t: 0.,
+            gifts,
+            net: gifts.net(),
             r,
             ids: 0,
             trio: 0,
@@ -485,6 +537,13 @@ impl Game {
             _ => 1,
         }
     }
+    pub fn pot_half(&self) -> f64 {
+        POT_HALF + 6. * self.gifts.pot() as f64
+    }
+    /// How much wider than usual the pot is.
+    pub fn pot_wide(&self) -> f64 {
+        self.pot_half() / POT_HALF
+    }
     pub fn snail_x(&self) -> f64 {
         200. + 135. * sin(self.t * 0.95)
     }
@@ -500,9 +559,12 @@ impl Game {
                 p.kind = PegKind::Sky;
             }
         }
-        let s: Vec<usize> = (0..self.pegs.len()).filter(|&i| self.pegs[i].kind == PegKind::Sky && !self.pegs[i].gone).collect();
-        if !s.is_empty() {
-            let i = s[(self.r.next() * s.len() as f64) as usize];
+        let mut s: Vec<usize> = (0..self.pegs.len()).filter(|&i| self.pegs[i].kind == PegKind::Sky && !self.pegs[i].gone).collect();
+        for _ in 0..=self.gifts.purple() {
+            if s.is_empty() {
+                break;
+            }
+            let i = s.remove((self.r.next() * s.len() as f64) as usize);
             self.pegs[i].kind = PegKind::Bonus;
         }
     }
@@ -567,7 +629,7 @@ impl Game {
         self.longest = self.longest.max(self.chain);
         let p = self.pegs[i];
         let (x, y, coral) = (p.p.x, p.p.y, p.kind == PegKind::Coral);
-        let pts = p.kind.points() * self.chain * m * if self.glowing { 2 } else { 1 };
+        let pts = p.kind.points() * self.chain * m * if self.glowing { 2 } else { 1 } * (4 + self.gifts.gold()) / 4;
         self.add(pts);
         self.events.push(Event::Hit { p: i, pts, chain: self.chain });
         if !self.bulk {
@@ -642,7 +704,7 @@ impl Game {
             && !self.finale
             && !self.glowing
             && (self.level.world > 0 || self.level.daily.is_some() || self.level.wild > 0)
-            && self.shots % 3 == if flying { 2 } else { 1 }
+            && if self.gifts.glow() { self.shots % 2 == !flying as i64 } else { self.shots % 3 == if flying { 2 } else { 1 } }
             && (flying || self.phase == Phase::Aim)
     }
     pub fn firefly_at(&self) -> (f64, f64) {
@@ -968,12 +1030,12 @@ impl Game {
         let x = self.snail_x();
         if !self.no_snail() {
             for s in [-1., 1.] {
-                if collide(b, &Place::new(x + s * (POT_HALF + 4.), RIM_Y + 2., 0., None), 0., BUD, 0.7) {
+                if collide(b, &Place::new(x + s * (self.pot_half() + 4.), RIM_Y + 2., 0., None), 0., BUD, 0.7) {
                     b.rim = true;
                     self.events.push(Event::Wall { x: b.x, y: b.y, v: 200. });
                 }
             }
-            if b.y > RIM_Y + 4. && b.y < RIM_Y + 24. && (b.x - x).abs() < POT_HALF {
+            if b.y > RIM_Y + 4. && b.y < RIM_Y + 24. && (b.x - x).abs() < self.pot_half() {
                 b.dead = true;
                 self.drops += 1;
                 self.tally.catch += 1;
@@ -984,7 +1046,12 @@ impl Game {
                 return;
             }
         }
-        if b.y > H + 20. {
+        if self.net > 0 && b.y > H - 12. && b.vy > 0. && !self.no_snail() {
+            self.net -= 1;
+            b.vy = -640.;
+            b.vx = b.vx * 0.5 + (200. - b.x) * 0.3;
+            self.events.push(Event::Net { x: b.x });
+        } else if b.y > H + 20. {
             b.dead = true;
             self.events.push(Event::Lost { x: b.x });
         }
@@ -1142,11 +1209,14 @@ impl Game {
                 .collect(),
             x: flags(|p| p.gone),
             f: flags(|p| p.frost),
+            gifts: self.gifts,
+            net: self.net,
         }
     }
     /// Moving things catch up on the next step.
     pub fn load(level: Level, s: &Saved) -> Option<Game> {
-        let mut g = Game::new(level, s.g, s.seed);
+        let mut g = Game::gifted(level, s.g, s.seed, s.gifts);
+        g.net = s.net;
         if s.k.len() != g.pegs.len() || s.x.len() != s.k.len() || s.f.len() != s.k.len() {
             return None;
         }
@@ -1188,4 +1258,8 @@ pub struct Saved {
     k: String,
     x: String,
     f: String,
+    #[serde(default)]
+    gifts: Gifts,
+    #[serde(default)]
+    net: i64,
 }

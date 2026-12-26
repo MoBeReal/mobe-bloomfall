@@ -170,6 +170,7 @@ function react(e) {
   if (e.type === 'plip') { Sound.plip(Math.floor(e.x / 54)); puff(e.x, e.y, 9, { dir: -Math.PI / 2, wide: 1.2, sp: 120, g: 300, s: 6, life: .6, col: TINT[8] }); }
   if (e.type === 'ripple') for (let x = 20; x < 400; x += 40) { rings.push({ x, y: e.y, t: -Math.abs(x - 200) / 900, col: '#9ff5ff' }); }
   if (e.type === 'cap') { e.c.at = clock; Sound.boing(); burst(e.x, e.y, 'bonus', 5); puff(e.x, e.y, 10, { sp: 120, drag: 3, star: .4, s: 7, life: .7, col: GLOW.bonus }); }
+  if (e.type === 'net') { Sound.boing(); text(e.x, 640, 'Springy moss!', 20, '#c8ff8a', 1.4); burst(e.x, 680, 'power', 12); puff(e.x, 684, 26, { over: 40, dir: -Math.PI / 2, wide: 1.4, sp: 210, g: 160, col: GLOW.power }); buzz(12); }
   if (e.type === 'pad') { Sound.boing(); burst(e.x, 632, 'power', 8); puff(e.x, 632, 12, { dir: -Math.PI / 2, wide: 2, sp: 130, g: 120, col: GLOW.power }); }
   if (e.type === 'clear') { burst(e.p.x, e.p.y, e.p.kind, 5); Sound.pop(0); }
   if (e.type === 'finale') { game.bloomAt = clock; slow = calm ? .2 : 2.4; focus = e.p; hold.k = calm ? 0 : 1; bloomShow = 3.4; banner = { t: calm ? -.5 : -1, s: 'Full bloom!' }; Sound.finale(); Sound.duck(4.6); shake = calm ? 0 : 5; cheer = 6; buzz(40); rings.push({ x: e.p.x, y: e.p.y, t: 0, col: '#fff', big: 1 }); burst(e.p.x, e.p.y, 'coral', store.light ? 34 : 80, 230); puff(e.p.x, e.p.y, 90, { sp: 330, drag: 2.4, g: 10, star: .75, s: 12, life: 1.7, col: [...GOLD, ...GLOW.coral] }); for (const t of [-.12, -.26]) rings.push({ x: e.p.x, y: e.p.y, t, col: '#ffe0a0', big: 1 }); }
@@ -240,7 +241,7 @@ function draw() {
   if (game.trial && z < 1.05) { const t = game.trial, live = { chain: game.chain, shot: game.shot, caps: game.capHits || 0, hops: game.hops || 0, rides: game.rides || 0, splits: game.splits || 0, banks: game.banks || 0, strings: game.strung?.size || 0, booms: game.booms || 0, air: Math.floor(game.shotT || 0), catch: game.tally.catch }[t.goal]; if (t.goal !== 'clear') label(`${fmt(game.phase === 'fly' || t.goal === 'catch' ? live : Math.min(t.n, game.tally[t.goal]))} of ${fmt(t.n)}`, 314, 58, 15, '#ffe27a', 'center', 700); }
   if (game.finale) POTS.forEach((v, i) => { const x = i * 80 + 40, u = Math.min(1, (clock - (game.potsAt ??= clock)) * 2), y = RIM_Y + (1 - u) * 60; if (gl) { c.globalAlpha = u; label(v / 1000 + 'k', x, 672, 17, '#fff', 'center'); c.globalAlpha = 1; return; } const col = ['#5fa9d6', '#b461e0', '#ff6a4d', '#b461e0', '#5fa9d6'][i];
     c.fillStyle = col; c.beginPath(); c.moveTo(x - 36, y + 8); c.lineTo(x + 36, y + 8); c.lineTo(x + 28, y + 40); c.lineTo(x - 28, y + 40); c.fill(); c.fillStyle = 'rgba(255,255,255,.3)'; c.beginPath(); c.roundRect(x - 39, y, 78, 11, 5); c.fill(); c.fillStyle = col; c.globalAlpha = .6; c.fill(); c.globalAlpha = 1; label(v / 1000 + 'k', x, y + 32, 17, '#fff', 'center'); });
-  else if (!gl && !game.trial?.noSnail) { c.save(); c.translate(game.snailX, 677); c.scale(1 + squash * .1, 1 - squash * .14); Art.snail(c, game.t, game.snailV >= 0 ? 1 : -1, squash); c.restore(); }
+  else if (!gl && !game.trial?.noSnail) { c.save(); c.translate(game.snailX, 677); c.scale((1 + squash * .1) * potWide(), 1 - squash * .14); Art.snail(c, game.t, game.snailV >= 0 ? 1 : -1, squash); c.restore(); }
 
   spotlight();
   if (!gl) trail.forEach((q, i) => { c.globalAlpha = i / trail.length * .35; c.fillStyle = Art.DROPS[store.drop || 0].prism ? `hsl(${(clock * 260 + i * 22) % 360} 100% 78%)` : Art.DROPS[store.drop || 0].trail; Art.el(c, q[0], q[1], 5.5 * i / trail.length, 5.5 * i / trail.length); c.fill(); }); c.globalAlpha = 1;
@@ -275,6 +276,7 @@ function draw() {
   if (banner && banner.t > 0 && !doneShown) { const u = Math.min(1, banner.t * 3); if (calm) label(banner.s, 200, 250, 58, '#fff4df', 'center'); else letters(banner.s, 250, 56, banner.t); }
 }
 let doneShown = false;
+const potWide = () => game.potHalf / Core.POT_HALF; // the wide pot gift
 
 // ---------- 3D ----------
 let idle = 0, grown = [];
@@ -409,8 +411,9 @@ function resume(r) {
 }
 function intro(id) {
   const l = levelOf(id); let g = l.trial ? l.gardener : store.pick?.[id] ?? l.world; if (!l.trial && !gardenerOpen(g)) g = 0;
-  const make = () => { game = new Game(l, g); shown = 0; show(id); }; make();
-  if (l.wild) { game.drops = store.run.drops; game.gardener = store.run.g; return dialog(`<h2>${l.name}</h2><p>${game.coralTotal} coral buds, ${game.drops} drops</p><p class="big">${fmt(store.run.total)}</p><div class="row"><button id="d-back">Gardens</button><button id="d-go" class="go">Start</button></div>`, { 'd-back': menu, 'd-go': begin }); }
+  if (l.wild && store.run.owed) return giftCard(id); // left before choosing
+  const make = () => { game = new Game(l, l.wild ? store.run.g : g, undefined, l.wild ? { ...store.run.gifts } : {}); shown = 0; show(id); }; make();
+  if (l.wild) { game.drops = store.run.drops; return dialog(`<h2>${l.name}</h2><p>${game.coralTotal} coral buds, ${game.drops} drops</p><p class="big">${fmt(store.run.total)}</p>${carried(store.run.gifts)}<div class="row"><button id="d-back">Gardens</button><button id="d-go" class="go">Start</button></div>`, { 'd-back': menu, 'd-go': begin }); }
   if (l.trial) return trialIntro(id, l); if (l.mine) return mineIntro(id, l, g);
   if (id === 0 && !store.best[0] && !store.tips?.aim) return begin(); // the very first game starts right away
   const b = store.best[id]?.stars || 0, help = (store.fails?.[id] || 0) >= 2; if (help) game.drops += 2;
@@ -425,14 +428,47 @@ function picker(g, chose) {
 function wildIntro() {
   const w = store.wild; let g = gardenerOpen(store.wildG || 0) ? store.wildG || 0 : 0;
   const on = store.run && (store.run.s || store.run.n) ? store.run : null;
-  dialog(`<h2>Endless</h2><p>Every garden is new, and each is harder than the last. Drops you save come with you, plus five more.</p>${w ? `<p style="font-weight:700">Best run: ${w.n} ${w.n === 1 ? 'garden' : 'gardens'}, ${fmt(w.score)}</p>` : ''}${PICK()}<div class="row"><button id="d-back">Back</button><button id="${on ? 'd-new' : 'd-go'}" ${on ? '' : 'class="go"'}>${on ? 'New run' : 'Start'}</button></div>${on ? `<div class="row"><button id="d-go" class="go">Carry on, garden ${on.n + 1}</button></div>` : ''}`,
+  dialog(`<h2>Endless</h2><p>Every garden is new, and each is harder than the last. Drops you save come with you, plus five more, and you pick a gift after each one.</p>${w ? `<p style="font-weight:700">Best run: ${w.n} ${w.n === 1 ? 'garden' : 'gardens'}, ${fmt(w.score)}</p>` : ''}${PICK()}<div class="row"><button id="d-back">Back</button><button id="${on ? 'd-new' : 'd-go'}" ${on ? '' : 'class="go"'}>${on ? 'New run' : 'Start'}</button></div>${on ? `<div class="row"><button id="d-go" class="go">Carry on, garden ${on.n + 1}</button></div>` : ''}`,
     { 'd-back': () => { $('veil').hidden = true; }, [on ? 'd-new' : 'd-go']: () => { store.run = { seed: (Math.random() * 1e8) | 0, n: 0, total: 0, drops: 10, g }; store.resume = null; keep(); intro('w0'); }, ...(on ? { 'd-go': () => { const id = 'w' + on.n; if (!on.s || !resume({ id, s: on.s })) intro(id); } } : {}) }); picker(g, i => { g = i; store.wildG = i; keep(); });
+}
+// Gifts for the road: one of three after every garden of an endless run.
+const GIFT = {
+  drops: '<path d="M8 3c4 5 5.5 7.5 5.5 10a5.5 5.5 0 01-11 0C2.5 10.5 4 8 8 3z" fill="#4ab4ff"/><path d="M17 9c3 3.7 4 5.4 4 7.2a4 4 0 01-8 0C13 14.4 14 12.7 17 9z" fill="#1f7fd0"/>',
+  pot: '<path d="M4 9h16l-2.5 11.5h-11z" fill="#d8703a"/><rect x="1.5" y="5" width="21" height="5" rx="2" fill="#f0935a"/>',
+  green: '<path d="M12 2l3 6.5 7 .8-5.2 4.8 1.4 7L12 17.6l-6.2 3.5 1.4-7L2 9.3l7-.8z" fill="#5fae1c"/><circle cx="12" cy="12" r="3" fill="#e8ff9a"/>',
+  glow: '<circle cx="12" cy="13" r="10" fill="#ffd75e" opacity=".45"/><ellipse cx="8" cy="8" rx="5" ry="3" fill="#a9c6e8" transform="rotate(35 8 8)"/><ellipse cx="16" cy="8" rx="5" ry="3" fill="#a9c6e8" transform="rotate(-35 16 8)"/><ellipse cx="12" cy="13" rx="3.6" ry="6" fill="#4a3a2a"/><ellipse cx="12" cy="16" rx="3.2" ry="3.6" fill="#ffc21a"/>',
+  gold: '<g stroke="#ff9d1a" stroke-width="2.4" stroke-linecap="round"><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></g><circle cx="12" cy="12" r="5.6" fill="#ffc21a"/>',
+  purple: '<circle cx="8.5" cy="9.5" r="6.5" fill="#a24be0"/><circle cx="16.5" cy="16" r="5.5" fill="#c98af5"/><circle cx="7" cy="7.5" r="1.8" fill="#fff" opacity=".7"/>',
+  sleep: '<circle cx="9.5" cy="14" r="8" fill="#f4502f"/><path d="M5.5 13.5q1.5 1.8 3 0M10.5 13.5q1.5 1.8 3 0" fill="none" stroke="#5a1408" stroke-width="1.5" stroke-linecap="round"/><path d="M15.5 2.5h5.5l-5.5 6h5.5" fill="none" stroke="#6a4a90" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>',
+  net: '<path d="M1.5 21c0-4 3-6 5.5-4.5C8 13 16 13 17 16.5c2.5-1.5 5.5.5 5.5 4.5z" fill="#4c9b4a"/><path d="M12 12V3M8.5 6.5L12 3l3.5 3.5" fill="none" stroke="#1f7fd0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  guest: ''
+};
+const giftIcon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${GIFT[k]}</svg>`;
+const giftsOf = R => Core.offer(R.seed, R.n, R.gifts || {}, R.g, Art.GARDENERS.map((_, i) => i).filter(gardenerOpen));
+function giftRow(R) {
+  const o = giftsOf(R);
+  return `<p style="font-weight:700;margin-top:14px">Pick a gift for the road</p><div class="gifts">${o.ids.map(k => { const q = Core.GIFTS.find(q => q.id === k), G = Art.GARDENERS[o.guest], has = R.gifts?.[k]; return `<button data-gift="${k}">${k === 'guest' ? '<canvas></canvas>' : giftIcon(k)}<span><b>${k === 'guest' ? `${G.name} takes over` : q.name}</b>${k === 'guest' ? `${G.name} ${G.text}` : q.text}${has ? `<small>You have ${has}</small>` : ''}</span></button>`; }).join('')}</div>`;
+}
+function giftPick(id) {
+  const R = store.run, o = giftsOf(R), face = $('dlg').querySelector('.gifts canvas'); if (face) { portrait(face, o.guest); idle = 0; if (gl) render3d(); }
+  document.querySelectorAll('[data-gift]').forEach(b => b.onclick = () => {
+    const k = b.dataset.gift; if (!R.owed) return; R.owed = false;
+    if (k === 'drops') R.drops += 3; else if (k === 'guest') R.g = o.guest; else R.gifts = { ...R.gifts, [k]: (R.gifts?.[k] || 0) + 1 };
+    keep(); Sound.pop(5); intro(id);
+  });
+}
+function giftCard(id) { // back from a break, with the gift still to choose
+  const R = store.run; game = new Game(levelOf(id), R.g, undefined, { ...R.gifts }); shown = 0; show(id);
+  dialog(`<h2>Welcome back</h2><p>${R.n} ${R.n === 1 ? 'garden' : 'gardens'} cleared. You carry ${R.drops} drops.</p>${giftRow(R)}<div class="row"><button id="d-menu">Gardens</button></div>`, { 'd-menu': menu }); giftPick(id);
+}
+function carried(have) { // the gifts collected so far, as a row of small pictures
+  const a = Core.GIFTS.filter(q => have?.[q.id]); return a.length ? `<div class="have" role="img" aria-label="Your gifts: ${a.map(q => q.name + (have[q.id] > 1 ? ' times ' + have[q.id] : '')).join(', ')}">${a.map(q => `<span>${giftIcon(q.id)}${have[q.id] > 1 ? '×' + have[q.id] : ''}</span>`).join('')}</div>` : '';
 }
 function wildResult() {
   const R = store.run, won = game.phase === 'won'; R.total += game.score;
-  if (won) { R.n++; R.s = null; R.drops = Math.min(15, game.dropsLeft + 5); keep(); dialog(`${CROWN}<h2>${game.full ? 'Every last bud!' : 'Onwards!'}</h2><p class="big">${fmt(R.total)}</p><p>${R.n} ${R.n === 1 ? 'garden' : 'gardens'} cleared. You carry ${R.drops} drops.</p><div class="row"><button id="d-go" class="go">Next garden</button></div>`, { 'd-go': () => intro('w' + R.n) }); crown('glad'); store.resume = { id: 'w' + R.n, fresh: true }; keep(); return; }
+  if (won) { R.n++; R.s = null; R.drops = Math.min(15, game.dropsLeft + 5); R.owed = true; store.resume = { id: 'w' + R.n, fresh: true }; keep(); dialog(`${CROWN}<h2>${game.full ? 'Every last bud!' : 'Onwards!'}</h2><p class="big">${fmt(R.total)}</p><p>${R.n} ${R.n === 1 ? 'garden' : 'gardens'} cleared. You carry ${R.drops} drops.</p>${giftRow(R)}`, {}); crown('glad'); giftPick('w' + R.n); return; }
   Sound.chime(false); const o = store.wild || { score: 0, n: 0 }, best = R.total > o.score; store.wild = { score: Math.max(o.score, R.total), n: Math.max(o.n, R.n) }; store.run = store.resume = null; keep();
-  dialog(`${CROWN}<h2>${best && o.score ? 'Your best run yet' : 'The run ends here'}</h2><p class="big">${fmt(R.total)}</p><p>${R.n} ${R.n === 1 ? 'garden' : 'gardens'} cleared</p><div class="row"><button id="d-menu">Gardens</button><button id="d-go" class="go">New run</button></div>`, { 'd-menu': menu, 'd-go': () => { store.run = { seed: (Math.random() * 1e8) | 0, n: 0, total: 0, drops: 10, g: R.g }; intro('w0'); } }); crown(best ? 'glad' : 'low');
+  dialog(`${CROWN}<h2>${best && o.score ? 'Your best run yet' : 'The run ends here'}</h2><p class="big">${fmt(R.total)}</p><p>${R.n} ${R.n === 1 ? 'garden' : 'gardens'} cleared</p>${carried(R.gifts)}<div class="row"><button id="d-menu">Gardens</button><button id="d-go" class="go">New run</button></div>`, { 'd-menu': menu, 'd-go': () => { store.run = { seed: (Math.random() * 1e8) | 0, n: 0, total: 0, drops: 10, g: R.g }; intro('w0'); } }); crown(best ? 'glad' : 'low');
 }
 function trialIntro(id, l) {
   const t = l.trial, q = Art.GARDENERS[t.g];

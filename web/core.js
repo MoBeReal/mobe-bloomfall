@@ -275,6 +275,25 @@ const Core = (() => {
       base.make(b); if (n > 0 && !b.clouds.length && r() < .25) b.cloud(200, 310, slide(60 + r() * 45, r() < .5 ? .8 : -.95)); } };
   }
 
+  // Gifts: after each garden of an endless run the player picks one of three, and it lasts for the rest of the run.
+  const GIFTS = [
+    { id: 'drops', name: 'Full can', text: '3 more drops, right now', max: 99 },
+    { id: 'pot', name: 'Wide pot', text: 'The snail carries a wider pot', max: 3 },
+    { id: 'green', name: 'Green thumb', text: 'One more green star bud in every garden', max: 3 },
+    { id: 'glow', name: 'Firefly friend', text: 'The firefly comes every second drop', max: 1 },
+    { id: 'gold', name: 'Golden hour', text: 'Buds are worth a quarter more', max: 4 },
+    { id: 'purple', name: 'Purple patch', text: 'One more purple bud at a time', max: 2 },
+    { id: 'sleep', name: 'Light sleepers', text: 'Two fewer coral buds to wake', max: 3 },
+    { id: 'net', name: 'Springy moss', text: 'One missed drop per garden bounces back up', max: 2 },
+    { id: 'guest', name: 'A new face', text: '', max: 99 } // another gardener takes over
+  ];
+  // The three on offer after garden n. The same run always offers the same ones, so leaving and coming back changes nothing.
+  function offer(seed, n, have = {}, gardener = 0, ready = []) {
+    const r = rng(seed ^ (n * 7907 + 77)), others = ready.filter(g => g !== gardener), pool = GIFTS.filter(q => (have[q.id] || 0) < q.max && (q.id !== 'guest' || others.length)).map(q => q.id), out = [];
+    while (out.length < 3 && pool.length) out.push(pool.splice(Math.floor(r() * pool.length), 1)[0]);
+    return { ids: out, guest: out.includes('guest') ? others[Math.floor(r() * others.length)] : null };
+  }
+
   // ---------- geometry ----------
   function place(p, t) {
     const m = p.m;
@@ -324,9 +343,9 @@ const Core = (() => {
 
   // ---------- game ----------
   class Game {
-    constructor(level, gardener = 0, seed = (Math.random() * 1e9) | 0) {
+    constructor(level, gardener = 0, seed = (Math.random() * 1e9) | 0, gifts = {}) {
       Object.assign(this, { level, gardener, seed, t: 0, score: 0, drops: START_DROPS, balls: [], phase: 'aim', events: [], chain: 0, shot: 0, mercy: true, shots: 0, finale: false, extra: 0, pad: 0, longest: 0, trial: level.trial || null, tally: { chain: 0, shot: 0, caps: 0, catch: 0, hops: 0, rides: 0, splits: 0, banks: 0, air: 0, strings: 0, booms: 0 } });
-      if (this.trial) this.drops = this.trial.drops;
+      if (this.trial) this.drops = this.trial.drops; this.gifts = gifts; this.net = gifts.net || 0;
       const b = builder(); level.make(b);
       this.caps = b.caps; this.holes = b.holes; this.streams = b.streams; this.clouds = b.clouds; this.prisms = b.prisms; this.rain = []; const kept = []; this.dropped = 0;
       for (const p of b.p) {
@@ -339,20 +358,21 @@ const Core = (() => {
       this.pegs = kept;
       const r = this.r = rng(level.daily ? level.daily + 7 : seed), ids = kept.map((_, i) => i);
       for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
-      this.coralTotal = Math.min(level.share ? Math.round(kept.length * level.share) : level.coral, kept.length - 6);
+      this.coralTotal = Math.min(level.share ? Math.round(kept.length * level.share) : level.coral, kept.length - 6); if (gifts.sleep) this.coralTotal = Math.max(5, this.coralTotal - 2 * gifts.sleep);
       ids.slice(0, this.coralTotal).forEach(i => kept[i].kind = 'coral');
-      ids.slice(this.coralTotal).filter(i => kept[i].y > 230).slice(0, 2).forEach(i => kept[i].kind = 'power');
+      ids.slice(this.coralTotal).filter(i => kept[i].y > 230).slice(0, 2 + (gifts.green || 0)).forEach(i => kept[i].kind = 'power');
       if (level.frost) kept.forEach(p => { p.frost = p.kind !== 'power' && r() < level.frost; });
       this.moveBonus();
     }
     get coralLeft() { return this.pegs.reduce((n, p) => n + (p.kind === 'coral' && !p.lit && !p.gone), 0); }
     get mult() { const f = 1 - this.coralLeft / this.coralTotal; return f >= .92 ? 10 : f >= .8 ? 5 : f >= .6 ? 3 : f >= .4 ? 2 : 1; }
+    get potHalf() { return POT_HALF + 6 * (this.gifts.pot || 0); }
     get snailX() { return 200 + 135 * Math.sin(this.t * .95); }
     get snailV() { return Math.cos(this.t * .95); }
     moveBonus() {
       this.pegs.forEach(p => { if (p.kind === 'bonus' && !p.gone) p.kind = 'sky'; });
       const s = this.pegs.filter(p => p.kind === 'sky' && !p.gone);
-      if (s.length) s[Math.floor(this.r() * s.length)].kind = 'bonus';
+      for (let i = 0; i <= (this.gifts.purple || 0) && s.length; i++) s.splice(Math.floor(this.r() * s.length), 1)[0].kind = 'bonus';
     }
     emit(type, o = {}) { this.events.push({ type, ...o }); }
     fire(a) {
@@ -367,7 +387,7 @@ const Core = (() => {
       if (p.lit || p.gone) return;
       const m = this.mult; p.lit = true; p.frost = false; this.chain++;
       this.longest = Math.max(this.longest, this.chain);
-      const pts = POINTS[p.kind] * this.chain * m * (this.glowing ? 2 : 1); this.add(pts);
+      const pts = Math.floor(POINTS[p.kind] * this.chain * m * (this.glowing ? 2 : 1) * (4 + (this.gifts.gold || 0)) / 4); this.add(pts);
       this.emit('hit', { p, pts, chain: this.chain, vx: b.vx, vy: b.vy });
       if (!this.bulk) { this.trio = p.kind === 'coral' ? (this.trio || 0) + 1 : 0; if (this.trio === 3) this.skill('Coral trio', 2000 * m, p); if (p.kind === 'coral' && b.sides === 3) { b.sides = 0; this.skill('Side to side', 3000 * m, p); } }
       if (p.kind === 'coral' && b.free > 330 && this.chain > 1) { this.add(2500 * m); this.emit('long', { x: p.x, y: p.y, pts: 2500 * m }); }
@@ -380,7 +400,7 @@ const Core = (() => {
     }
     skill(name, pts, at) { this.add(pts); this.emit('skill', { name, pts, x: at.x, y: at.y }); }
     // The firefly visits before every third drop, once past the first garden. A drop that touches it scores double until it lands.
-    get firefly() { return !this.trial && !this.finale && !this.glowing && (this.level.world > 0 || !!this.level.daily || !!this.level.wild) && this.shots % 3 === (this.phase === 'fly' ? 2 : 1) && (this.phase === 'fly' || this.phase === 'aim'); }
+    get firefly() { return !this.trial && !this.finale && !this.glowing && (this.level.world > 0 || !!this.level.daily || !!this.level.wild) && (this.gifts.glow ? this.shots % 2 === (this.phase === 'fly' ? 0 : 1) : this.shots % 3 === (this.phase === 'fly' ? 2 : 1)) && (this.phase === 'fly' || this.phase === 'aim'); }
     get fireflyAt() { const t = this.t + this.shots * 7; return { x: 200 + 128 * Math.sin(t * .52 + 1), y: 335 + 115 * Math.sin(t * .77) }; }
     power(b) {
       this.bulk = true; this.unleash(b); this.bulk = false;
@@ -466,8 +486,9 @@ const Core = (() => {
       if (this.pad > 0 && b.y > 628 && b.vy > 0) { this.pad--; b.vy = -Math.max(430, b.vy * .8); b.vx += (200 - b.x) * .3; this.emit('pad', { x: b.x }); return; }
       const x = this.snailX;
       if (this.trial?.noSnail) { if (b.y > H + 20) { b.dead = true; this.emit('lost', { x: b.x }); } return; }
-      for (const s of [-1, 1]) if (collide(b, { x: x + s * (POT_HALF + 4), y: RIM_Y + 2, h: 0 }, .7)) b.rim = 1, this.emit('wall', { x: b.x, y: b.y, v: 200 });
-      if (b.y > RIM_Y + 4 && b.y < RIM_Y + 24 && Math.abs(b.x - x) < POT_HALF) { b.dead = true; this.drops++; this.tally.catch++; this.emit('catch', { x }); if (b.rim) this.skill('Rim shot', 5000, { x, y: RIM_Y - 60 }); }
+      for (const s of [-1, 1]) if (collide(b, { x: x + s * (this.potHalf + 4), y: RIM_Y + 2, h: 0 }, .7)) b.rim = 1, this.emit('wall', { x: b.x, y: b.y, v: 200 });
+      if (b.y > RIM_Y + 4 && b.y < RIM_Y + 24 && Math.abs(b.x - x) < this.potHalf) { b.dead = true; this.drops++; this.tally.catch++; this.emit('catch', { x }); if (b.rim) this.skill('Rim shot', 5000, { x, y: RIM_Y - 60 }); }
+      else if (this.net > 0 && b.y > H - 12 && b.vy > 0) { this.net--; b.vy = -640; b.vx = b.vx * .5 + (200 - b.x) * .3; this.emit('net', { x: b.x }); }
       else if (b.y > H + 20) { b.dead = true; this.emit('lost', { x: b.x }); }
     }
     end() {
@@ -501,9 +522,9 @@ const Core = (() => {
       }
       return out;
     }
-    save() { return { n: this.shots, g: this.gardener, seed: this.seed, t: this.t, score: this.score, drops: this.drops, mercy: this.mercy, longest: this.longest, tally: this.tally, k: this.pegs.map(p => p.kind[0]).join(''), x: this.pegs.map(p => p.gone ? 1 : 0).join(''), f: this.pegs.map(p => p.frost ? 1 : 0).join('') }; }
+    save() { return { ...(Object.keys(this.gifts).length ? { gifts: this.gifts, net: this.net } : {}), n: this.shots, g: this.gardener, seed: this.seed, t: this.t, score: this.score, drops: this.drops, mercy: this.mercy, longest: this.longest, tally: this.tally, k: this.pegs.map(p => p.kind[0]).join(''), x: this.pegs.map(p => p.gone ? 1 : 0).join(''), f: this.pegs.map(p => p.frost ? 1 : 0).join('') }; }
     static load(level, s) { // moving things catch up on the next step
-      const g = new Game(level, s.g, s.seed);
+      const g = new Game(level, s.g, s.seed, s.gifts); g.net = s.net || 0;
       if (s.k.length !== g.pegs.length) return null;
       const K = { s: 'sky', c: 'coral', b: 'bonus', p: 'power' };
       g.pegs.forEach((p, i) => { p.kind = K[s.k[i]]; p.gone = s.x[i] === '1'; p.lit = p.gone; p.frost = s.f?.[i] === '1'; });
@@ -512,6 +533,6 @@ const Core = (() => {
       return g;
     }
   }
-  return { W, H, R, DT, EXTRA_AT, ORIGIN, RIM_Y, POT_HALF, POTS, BUD, LEAF, LEVELS, TRIALS, trialLevel, START_DROPS, Game, dailyLevel, wildLevel, PICTURES, aimAt, rng };
+  return { W, H, R, DT, EXTRA_AT, ORIGIN, RIM_Y, POT_HALF, POTS, BUD, LEAF, LEVELS, TRIALS, trialLevel, START_DROPS, Game, dailyLevel, wildLevel, GIFTS, offer, PICTURES, aimAt, rng };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

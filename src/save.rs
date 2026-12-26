@@ -1,6 +1,6 @@
 //! What the game remembers between visits: one small file in the player's own app folder.
 use crate::art::{DROPS, WORLDS};
-use crate::game::Saved;
+use crate::game::{Gifts, Saved};
 use crate::levels::{Level, LEVELS, LEVEL_COUNT, TRIALS};
 use crate::mine::Plot;
 use crate::notes::Notebook;
@@ -35,7 +35,7 @@ pub struct Best { pub score: i64, /** one bit per flower */ pub stars: u8 }
 pub struct Resume { pub id: Id, /** None: the garden has not been started yet */ pub s: Option<Saved> }
 /// An endless run.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Run { pub seed: i64, pub n: i64, pub total: i64, pub drops: i32, pub g: usize, pub s: Option<Saved> }
+pub struct Run { pub seed: i64, pub n: i64, pub total: i64, pub drops: i32, pub g: usize, pub s: Option<Saved>, #[serde(default)] pub gifts: Gifts, /** a gift is still to be chosen */ #[serde(default)] pub owed: bool }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Streak { pub last: i64, pub n: i64 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]

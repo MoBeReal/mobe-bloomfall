@@ -487,7 +487,8 @@ impl Stage {
         // it turns by way of the player, so its face always shows
         let mut p = v(g.snail_x(), 677., 0.);
         p[1] += (squash.min(1.) * PI).sin() * 9.;
-        self.actor(list, paints, self.at.snail, place(p, [0., -face * ((1. - on) * PI / 2. + on * 0.12), 0.], [face * (1. + squash * 0.1), 1. - squash * 0.15, 1. + squash * 0.1]));
+        let wide = g.pot_wide() as f32;
+        self.actor(list, paints, self.at.snail, place(p, [0., -face * ((1. - on) * PI / 2. + on * 0.12), 0.], [face * (1. + squash * 0.1) * wide, 1. - squash * 0.15, (1. + squash * 0.1) * wide]));
     }
 
     fn gardener(&mut self, list: &mut List, paints: u32, w: &View, g: &Game, t: f32) {
