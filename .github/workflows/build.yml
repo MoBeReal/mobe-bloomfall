@@ -1,6 +1,10 @@
-# Builds and tests the game on Windows for every push. When a version tag such
-# as v0.1.0 is pushed, it also publishes a GitHub release with the .exe
-# attached.
+# Builds and tests the game on Windows and builds the Android app for every
+# push. When a version tag such as v0.1.0 is pushed, it also publishes a GitHub
+# release with the .exe and the .apk attached.
+#
+# The repository's secrets ANDROID_KEY (the key file bloomfall.jks as base64) and
+# ANDROID_KEY_PASSWORD sign the Android app. Without them it is signed for
+# testing only, and a version tag is not published.
 
 name: Build
 
@@ -12,7 +16,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # needed to publish releases
+  contents: read
 
 jobs:
   windows:
@@ -52,9 +56,70 @@ jobs:
           path: Bloomfall-*-windows-x64.exe
           retention-days: 30
 
+  android:
+    runs-on: ubuntu-24.04 # has the Android SDK, the NDK and Java
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Get cargo-ndk
+        run: command -v cargo-ndk || cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Build
+        working-directory: android
+        run: ./gradlew assembleRelease
+
+      # Signing is a step of its own, so nothing that takes part in the build sees the key.
+      - name: Sign
+        env:
+          KEY: ${{ secrets.ANDROID_KEY }}
+          PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # The fingerprint of the key. Phones refuse an update signed with another one.
+          OWNER: 90f31b0a1500dae087f8d419d7ad0e5f1706ad86fec65a535b5d401c5a343d9e
+        run: |
+          app="Bloomfall-${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}-android.apk"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          cp android/build/outputs/apk/release/bloomfall-android-release.apk "$app"
+          if [ -n "$KEY" ] && [ -n "$PASSWORD" ]; then
+            trap 'rm -f "$RUNNER_TEMP/key.jks"' EXIT
+            base64 -d <<< "$KEY" > "$RUNNER_TEMP/key.jks"
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/key.jks" --ks-key-alias bloomfall --ks-pass env:PASSWORD --v4-signing-enabled false "$app"
+            "$tools/apksigner" verify --print-certs "$app" | tee certificate.txt
+            grep -q "$OWNER" certificate.txt || { echo "::error::ANDROID_KEY is not the key that signed the earlier versions"; exit 1; }
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::Save the secrets ANDROID_KEY and ANDROID_KEY_PASSWORD before publishing a version"; exit 1
+          else
+            echo "::warning::No signing key, so this app is signed for testing only"
+          fi
+          "$tools/zipalign" -c -P 16 4 "$app"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bloomfall-android
+          path: Bloomfall-*-android.apk
+          retention-days: 30
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # needed to publish releases
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: Bloomfall-${{ github.ref_name }}-windows-x64.exe
+          files: |
+            Bloomfall-${{ github.ref_name }}-windows-x64.exe
+            Bloomfall-${{ github.ref_name }}-android.apk
+          fail_on_unmatched_files: true
           generate_release_notes: true

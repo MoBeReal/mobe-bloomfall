@@ -33,6 +33,6 @@ The `quick` profile is for trying things out: much faster to build, still fast t
 
 - No personal information in any file: no real name, employer, email address or local user path. The public name is MoBeReal.
 - Commit, push or tag only when asked. Commits use the name MoBeReal and its GitHub noreply address.
-- Releases: set the version in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, commit, then push a matching `v*` tag. GitHub builds and publishes it, and stops if the tag and version differ.
-- The `.apk` is built and signed by hand (`android/README.md`), then added to the release as `Bloomfall-vX.Y.Z-android.apk`. Set the same version in `android/Cargo.toml`. The signing key and `signing.properties` never go into the repository.
+- Releases: set the version in `Cargo.toml`, run `cargo build` so `Cargo.lock` follows, commit, then push a matching `v*` tag. GitHub builds and publishes both downloads, and stops if the tag and version differ.
+- GitHub also builds the `.apk` and signs it with the secrets `ANDROID_KEY` and `ANDROID_KEY_PASSWORD`. Set the same version in `android/Cargo.toml`. The signing key and `signing.properties` never go into the repository.
 - Share the `.exe` that GitHub builds. A local build contains the Windows user folder name.
