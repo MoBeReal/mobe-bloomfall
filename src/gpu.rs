@@ -57,7 +57,7 @@ pub struct Gpu {
     pub shapes: Vec<Shape>, surfaces: Vec<Surface>, pipes: HashMap<(usize, bool, bool), RenderPipeline>, shades: [RenderPipeline; 3],
     layout: PipelineLayout, group1: BindGroupLayout, eyes: [Buffer; 4], eye_groups: Vec<BindGroup>, paints: Buffer, copies: Buffer, room_for: usize,
     shadow_map: TextureView, compare: Sampler, linear: Sampler, blank: TextureView, near_group: BindGroup, far_group: BindGroup,
-    post_layout: BindGroupLayout, post: [RenderPipeline; 4], post_uniforms: [Buffer; 4], screens: Option<Screens>,
+    post_layout: BindGroupLayout, post: [RenderPipeline; 4], post_uniforms: [Buffer; 4], screens: Option<Screens>, /** finished GPU programs, and the file that keeps them */ kept: Option<(PipelineCache, std::path::PathBuf)>,
     pub shadow_size: u32, pub width: u32, pub height: u32, pub drawn: (u32, u32),
 }
 struct Screens { far_ms: TextureView, far_depth: TextureView, far: TextureView, soft: TextureView, mid: TextureView, g1: TextureView, g2: TextureView, near_ms: TextureView, near_depth: TextureView, groups: [BindGroup; 5] }
@@ -73,7 +73,11 @@ fn entry(binding: u32, visibility: ShaderStages, ty: BindingType) -> BindGroupLa
 fn sampled(depth: bool) -> BindingType { BindingType::Texture { sample_type: if depth { TextureSampleType::Depth } else { TextureSampleType::Float { filterable: true } }, view_dimension: TextureViewDimension::D2, multisampled: false } }
 
 impl Gpu {
-    pub fn new(device: Device, queue: Queue, format: TextureFormat) -> Gpu {
+    pub fn new(device: Device, queue: Queue, format: TextureFormat) -> Gpu { Gpu::kept(device, queue, format, None) }
+    /// Like `new`, but finished GPU programs are kept in a file, so the next start is faster (if the graphics card can do that).
+    pub fn kept(device: Device, queue: Queue, format: TextureFormat, file: Option<std::path::PathBuf>) -> Gpu {
+        // SAFETY: the data comes from `prepare` below; the card checks that it wrote it, and starts afresh otherwise.
+        let kept = file.filter(|_| device.features().contains(Features::PIPELINE_CACHE)).map(|p| (unsafe { device.create_pipeline_cache(&PipelineCacheDescriptor { label: None, data: std::fs::read(&p).ok().as_deref(), fallback: true }) }, p));
         let both = ShaderStages::VERTEX | ShaderStages::FRAGMENT;
         let buffer = |ty| BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
         let group0 = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[
@@ -88,7 +92,7 @@ impl Gpu {
             t.create_view(&Default::default())
         };
         let noise = filled(studio::GRAIN, studio::GRAIN, TextureFormat::R8Unorm, &studio::noise(), 1);
-        let room = filled(studio::WIDE, studio::TALL * 7, HDR, &[studio::studio().iter().flat_map(|v| half(*v).to_le_bytes()).collect()], 8);
+        let room = filled(studio::WIDE, studio::TALL * 7, HDR, &[studio::ready()], 8);
         let blank = filled(1, 1, TextureFormat::Rgba8Unorm, &[vec![0; 4]], 4);
         let sampler = |mode, compare| device.create_sampler(&SamplerDescriptor { address_mode_u: mode, address_mode_v: mode, mag_filter: FilterMode::Linear, min_filter: FilterMode::Linear, mipmap_filter: MipmapFilterMode::Linear, compare, ..Default::default() });
         let (wrap, linear, compare) = (sampler(AddressMode::Repeat, None), sampler(AddressMode::ClampToEdge, None), sampler(AddressMode::ClampToEdge, Some(CompareFunction::LessEqual)));
@@ -116,7 +120,7 @@ impl Gpu {
         let shadow_map = texture(&device, 1, 1, DEPTH, 1, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
         let near_group = lights(&device, &group1, &shadow_map, &compare, &blank);
         let far_group = near_group.clone();
-        let mut g = Gpu { device, queue, format, shapes: vec![], surfaces: vec![], pipes: HashMap::new(), shades, layout, group1, eyes, eye_groups, paints, copies, room_for, shadow_map, compare, linear, blank, near_group, far_group, post_layout, post, post_uniforms, screens: None, shadow_size: 0, width: 0, height: 0, drawn: (0, 0) };
+        let mut g = Gpu { device, queue, format, shapes: vec![], surfaces: vec![], pipes: HashMap::new(), shades, layout, group1, eyes, eye_groups, paints, copies, room_for, shadow_map, compare, linear, blank, near_group, far_group, post_layout, post, post_uniforms, screens: None, kept, shadow_size: 0, width: 0, height: 0, drawn: (0, 0) };
         g.shadows(2048);
         g
     }
@@ -136,7 +140,7 @@ impl Gpu {
         (self.width, self.height) = (w, h);
         let d = &self.device;
         let (a, b) = (((w as f32 * soft).round() as u32).max(2), ((h as f32 * soft).round() as u32).max(2));
-        let make = |w, h, format, samples| texture(d, w, h, format, samples, if samples > 1 || format == DEPTH { TextureUsages::RENDER_ATTACHMENT } else { TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING }).create_view(&Default::default());
+        let make = |w, h, format, samples| texture(d, w, h, format, samples, if samples > 1 || format == DEPTH { TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT_ATTACHMENT } else { TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING }).create_view(&Default::default());
         let (c, e) = ((a / 4).max(2), (b / 4).max(2));
         let (far, mid, soft, g1, g2) = (make(a, b, HDR, 1), make(a, b, HDR, 1), make(a, b, HDR, 1), make(c, e, HDR, 1), make(c, e, HDR, 1));
         let group = |u: &Buffer, x: &TextureView, y: &TextureView| d.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.post_layout, entries: &[BindGroupEntry { binding: 0, resource: u.as_entire_binding() }, BindGroupEntry { binding: 1, resource: BindingResource::TextureView(x) }, BindGroupEntry { binding: 2, resource: BindingResource::TextureView(y) }, BindGroupEntry { binding: 3, resource: BindingResource::Sampler(&self.linear) }] });
@@ -177,6 +181,9 @@ impl Gpu {
             });
         });
         self.pipes.extend(done.into_inner().unwrap());
+        if let Some((c, p)) = &self.kept { // written beside the old file first, and only its size tells whether it grew
+            if let Some(data) = c.get_data().filter(|d| std::fs::metadata(p).map_or(0, |m| m.len()) != d.len() as u64) { let new = p.with_extension("new"); if std::fs::write(&new, data).is_ok() { let _ = std::fs::rename(new, p); } }
+        }
     }
     fn pipe(&self, s: &Surface, module: &ShaderModule, sharp: bool, mirrored: bool) -> RenderPipeline {
         let over = BlendComponent { src_factor: BlendFactor::One, dst_factor: BlendFactor::OneMinusSrcAlpha, operation: BlendOperation::Add };
@@ -184,7 +191,7 @@ impl Gpu {
         self.device.create_render_pipeline(&RenderPipelineDescriptor { label: None, layout: Some(&self.layout), vertex: VertexState { module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[Some(VERTEX), Some(COPY)] },
             primitive: PrimitiveState { cull_mode: if s.both { None } else if mirrored { Some(Face::Front) } else { Some(Face::Back) }, ..Default::default() },
             depth_stencil: Some(DepthStencilState { format: DEPTH, depth_write_enabled: Some(s.zwrite), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }), multisample: MultisampleState { count: 4, ..Default::default() },
-            fragment: Some(FragmentState { module, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(ColorTargetState { format: if sharp { self.format } else { HDR }, blend, write_mask: ColorWrites::ALL })] }), multiview_mask: None, cache: None })
+            fragment: Some(FragmentState { module, entry_point: Some("fs"), compilation_options: Default::default(), targets: &[Some(ColorTargetState { format: if sharp { self.format } else { HDR }, blend, write_mask: ColorWrites::ALL })] }), multiview_mask: None, cache: self.kept.as_ref().map(|k| &k.0) })
     }
 
     fn look(&self, slot: usize, e: &Eye) {
@@ -273,6 +280,7 @@ fn depth(view: &TextureView, keep: bool) -> RenderPassDepthStencilAttachment<'_>
 fn lights(d: &Device, layout: &BindGroupLayout, map: &TextureView, compare: &Sampler, behind: &TextureView) -> BindGroup {
     d.create_bind_group(&BindGroupDescriptor { label: None, layout, entries: &[BindGroupEntry { binding: 0, resource: BindingResource::TextureView(map) }, BindGroupEntry { binding: 1, resource: BindingResource::Sampler(compare) }, BindGroupEntry { binding: 2, resource: BindingResource::TextureView(behind) }] })
 }
+pub fn halves(v: &[f32]) -> Vec<u8> { v.iter().flat_map(|v| half(*v).to_le_bytes()).collect() }
 /// A number in the half-size form that graphics cards use for bright light.
 fn half(v: f32) -> u16 {
     let b = v.to_bits();

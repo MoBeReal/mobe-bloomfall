@@ -40,10 +40,15 @@ impl App {
 
     pub(crate) fn edit_mouse(&mut self, p: [f32; 2], i: &Input) {
         let (x, y) = (p[0] as f64, p[1] as f64);
-        if i.pressed && (0. ..400.).contains(&x) && y > TOP - 10. && y < LOW + 14. { self.touch(x, y); }
-        if i.down { self.pull(x, y); }
-        if i.released { self.lift(); }
+        if i.pressed && !self.on_tools() && (0. ..400.).contains(&x) && y > TOP - 10. && y < LOW + 14. { self.touch(x, y); }
+        if i.down || i.released { self.pull(x, y); } // a quick stroke can end before the next picture
+        if i.released || !i.down && self.editing.as_ref().is_some_and(|e| e.last.is_some()) { self.lift(); }
     }
+    /// On an upright phone the tools lie across the foot of the screen. Their height, in page units.
+    fn tray(&self) -> Option<f32> { (self.touch && self.ui.size[0] < 700. * self.u).then(|| 8. + 2. * 54. + 52. + 10. + self.safe[1] / self.u) }
+    fn on_tools(&self) -> bool { self.tray().is_some_and(|h| self.ui.input.mouse[1] > self.ui.size[1] - h * self.u) }
+    /// How far the garden moves up so the tools don't cover it.
+    pub(crate) fn edit_lift(&self) -> f64 { let f = self.field(); self.tray().map_or(0., |h| ((f.y + (LOW as f32 + 14.) * f.k - (self.ui.size[1] - h * self.u)) / f.k).clamp(0., 112.) as f64) }
     fn touch(&mut self, x: f64, y: f64) {
         self.hint("", 0.);
         let e = self.editing.as_mut().unwrap();
@@ -118,19 +123,27 @@ impl App {
         let wide = 210f32.min(side - 20.);
         let x = (vw - 14f32.max(vw / 2. - 480.) - wide).max(vw - side + 10.);
         let (cw, tall) = ((wide - 8.) / 2., 5. * 62. + 2. * 52. - 8.);
-        let mut y = (vh - tall) / 2.;
+        let y = (vh - tall) / 2.;
+        let tray = self.tray();
+        let (row, left) = (440f32.min(vw - 16.), (vw - 440f32.min(vw - 16.)) / 2.);
+        let place = |i: usize| match tray { // two rows of tools and one of buttons, or a column beside the garden
+            Some(h) => { let w = (row - 16.) / 5.; rect(left + (i % 5) as f32 * (w + 4.), vh - h + 8. + (i / 5) as f32 * 54., w, 50.) }
+            None => rect(x + (i % 2) as f32 * (cw + 8.), y + (i / 2) as f32 * 62., cw, 54.),
+        };
+        let b = |i: usize| match tray {
+            Some(h) => { let w = (row - 18.) / 4.; rect(left + i as f32 * (w + 6.), vh - h + 118., w, 44.) }
+            None => rect(x + (i % 2) as f32 * (cw + 8.), y + 5. * 62. + (i / 2) as f32 * 52., cw, 44.),
+        };
         let e = self.editing.as_ref().unwrap();
         let (tool, mirror, can_undo) = (e.tool, e.mirror, !e.undo.is_empty());
         let mut pick = None;
         for (i, (t, name)) in TOOLS.iter().enumerate() {
-            let r = rect(x + (i % 2) as f32 * (cw + 8.), y + (i / 2) as f32 * 62., cw, 54.);
+            let r = place(i);
             let (hit, dy) = self.ui.plate(r, 12., if *t == tool { GOLD } else { CREAM }, true, false);
-            self.ui.icon(Icon::Tool(i), rect(r.cx() - 13., r.y + 5. + dy, 26., 26.), WHITE);
-            self.ui.text(name, r.cx(), r.y + 47. + dy, 13., Weight::Bold, INK, Side::Middle);
+            self.ui.icon(Icon::Tool(i), rect(r.cx() - 13., r.y + 4. + dy, 26., 26.), WHITE);
+            self.ui.text(name, r.cx(), r.low() - 7. + dy, 13., Weight::Bold, INK, Side::Middle);
             if hit { pick = Some(*t); }
         }
-        y += 5. * 62.;
-        let b = |i: usize| rect(x + (i % 2) as f32 * (cw + 8.), y + (i / 2) as f32 * 52., cw, 44.);
         let mirror_hit = self.ui.button(b(0), "Mirror", 16., Weight::Bold, if mirror { GOLD } else { CREAM }, INK, false);
         if !can_undo { self.ui.alpha = 0.55; }
         let undo_hit = self.ui.button(b(1), "Undo", 16., Weight::Bold, CREAM, INK, false) && can_undo;

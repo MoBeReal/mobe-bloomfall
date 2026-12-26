@@ -1,6 +1,9 @@
+[workspace]
+members = ["android"]
+
 [package]
 name = "bloomfall"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Bloomfall: drop the dew and wake every coral bud. A 3D peg-shooter for Windows and the browser."
 publish = false
@@ -11,7 +14,6 @@ name = "bloomfall"
 path = "src/lib.rs"
 
 [dependencies]
-arboard = "3.7.0"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 cpal = "0.18.2"
 flate2 = "1.1.11"
@@ -23,8 +25,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 wgpu = "31"
-winit = "0.30"
 zune-jpeg = "0.5.19"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = "3.7.0"
+winit = "0.30"
 
 [build-dependencies]
 winresource = "0.1.34"

@@ -95,7 +95,7 @@ impl Game {
         let hand = r.app.ui.hot;
         if hand != self.hand { self.hand = hand; window.set_cursor(if hand { CursorIcon::Pointer } else { CursorIcon::Default }); }
         let wishes = std::mem::take(&mut r.app.wishes);
-        for w in wishes { match w { Wish::Quit => el.exit(), Wish::FullScreen => self.full(!self.full) } }
+        for w in wishes { match w { Wish::Quit => el.exit(), Wish::FullScreen => self.full(!self.full), Wish::Copy(_) | Wish::Paste => {} } }
         if !self.shown { self.shown = true; self.last = None; }
     }
 }

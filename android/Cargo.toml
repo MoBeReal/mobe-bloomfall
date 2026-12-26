@@ -1,0 +1,21 @@
+[package]
+name = "bloomfall-android"
+version = "0.1.1"
+edition = "2021"
+description = "Bloomfall for Android: the screen, the finger and the sound, around the same game."
+publish = false
+
+[lib]
+name = "bloomfall_android"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+bloomfall = { path = ".." }
+android-activity = { version = "0.6.2", features = ["native-activity"] }
+android_logger = { version = "0.15", default-features = false }
+jni = "0.22.5"
+log = "0.4"
+ndk = { version = "0.9", features = ["rwh_06"] }
+pollster = "1.0.3"
+raw-window-handle = "0.6"
+wgpu = "31"

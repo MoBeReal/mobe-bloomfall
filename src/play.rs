@@ -18,8 +18,8 @@ pub enum Key { Drop, Pause, Undo, Copy, Paste, Letter(char), Erase, Left, Right 
 #[derive(Default, Clone, Debug)]
 pub struct Keys { pub hit: Vec<Key>, pub left: bool, pub right: bool, pub fine: bool }
 /// What the window should do.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Wish { FullScreen, Quit }
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Wish { FullScreen, Quit, /** put this on the clipboard */ Copy(String), /** hand the clipboard to `App::pasted` */ Paste }
 
 struct Rocket { t: f64, x: f64, y: f64, i: usize, pts: f64, col: Vec<u32> }
 struct Headline { s: String, t: f64, life: f64, y: f64, size: f64 }
@@ -29,6 +29,7 @@ struct Hold { k: f64, x: f64, y: f64 }
 
 pub struct App {
     pub store: Store, pub sound: Sound, pub ui: Ui, pub wishes: Vec<Wish>, pub calm: bool,
+    /** played with a finger, on a phone or tablet */ pub touch: bool, /** screen dots per unit of a page, on a touch screen */ density: f32, /** what cameras and rounded corners cover at the top and the bottom, in dots */ pub(crate) safe: [f32; 2],
     pub screen: Screen, pub paused: bool, pub game: Option<Game>, pub id: Id, pub(crate) dialog: Option<Dialog>, pub(crate) menu: Menu, pub(crate) editing: Option<Editing>,
     pub(crate) fx: Effects, pub clock: f64, pub(crate) cam: [f64; 3], pub angle: f64, pub(crate) shown: f64,
     pub(crate) world: usize, /** the picture's part of the window */ pub(crate) area: Rect, /** size of menus, in pixels per unit */ pub(crate) u: f32, scene: Option<(wgpu::TextureView, [u32; 4])>, resting: u32,
@@ -56,7 +57,7 @@ impl App {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis() as i64);
         sound.on(store.sfx, store.music);
         let mut fx = Effects::new(seed); fx.calm = calm;
-        let mut a = App { store, sound, ui, wishes: vec![], calm, screen: Screen::Menu, paused: true, game: None, id: Id::Stock(0), dialog: None, menu: Menu::default(), editing: None, fx, clock: 0., cam: [200., 350., 1.], angle: 0., shown: 0., world: 0, area: rect(0., 0., 1., 1.), u: 1., scene: None, resting: 0,
+        let mut a = App { store, sound, ui, wishes: vec![], calm, touch: false, density: 1., safe: [0.; 2], screen: Screen::Menu, paused: true, game: None, id: Id::Stock(0), dialog: None, menu: Menu::default(), editing: None, fx, clock: 0., cam: [200., 350., 1.], angle: 0., shown: 0., world: 0, area: rect(0., 0., 1., 1.), u: 1., scene: None, resting: 0,
             marks: Marks::default(), pops: vec![], kick: 0., cheer: 0., slow: 0., focus: (0., 0.), banner: None, done_at: 0., done_shown: false, squash: 0., gloom: 0., snub: 0., powered: None, hit: None, aiming: false, fast: false, moved: false, preview: None, still: None, fine: None, held: 0.,
             hint: (String::new(), 0., 0.), headline: None, hold: Hold { k: 0., x: 200., y: 350. }, fired_at: 0., pass_t: 0., fall_t: 0., bud_near: false, sighed: false, foresee: None, seen: 0, bell: 0, bell_at: 0., flow: 1., last_mult: 1, bloom_show: 0., rockets: vec![], owed: 0.,
             noted: vec![], note: (String::new(), 0.), acc: 0., before: vec![], wipe: 0., stars: 0, record: false, repeat: false, flowers_before: 0, ratio: 1., step: 0, spent: 0., frames: 0, hud: true, jolted: [0.; 2], shown_balls: vec![], last_mouse: [0.; 2], new_detail: false, last_event: String::new() };
@@ -66,6 +67,10 @@ impl App {
         a.wipe = 0.;
         a
     }
+    /// Turns the game into its phone version: page sizes follow the screen's density, and hints talk about fingers.
+    pub fn handheld(&mut self, density: f32, safe: [f32; 2]) { self.touch = true; self.density = density.max(0.5); self.safe = safe; }
+    /// How finely the 3D picture is drawn. Phone screens have more dots than anyone can see.
+    fn sharp(&self) -> f32 { self.ratio * if self.touch { (2.2 / self.density).min(1.) } else { 1. } }
     pub(crate) fn random(&mut self) -> f64 { self.fx.n() }
     pub(crate) fn seed(&mut self) -> i64 { (self.fx.n() * 1e8) as i64 }
     pub fn g(&self) -> &Game { self.game.as_ref().expect("a garden is open") }
@@ -88,7 +93,10 @@ impl App {
     }
 
     // ---------- hints ----------
-    pub(crate) fn hint(&mut self, s: &str, secs: f64) { if s.is_empty() { self.hint.1 = 0.; } else { self.hint = (s.into(), secs, self.hint.2); } }
+    pub(crate) fn hint(&mut self, s: &str, secs: f64) { if s.is_empty() { self.hint.1 = 0.; return; }
+        let s = if self.touch { s.replace("Move the mouse to aim, click to drop", "Drag to aim, let go to drop").replace("the mouse button", "the screen").replace("Click", "Tap").replace("click", "tap") } else { s.into() };
+        self.hint = (s, secs, self.hint.2);
+     }
     /// Short tips, each shown once ever, one per shot, while the player is lining up the next drop.
     fn tip(&mut self, k: &str, s: &str) -> bool { if self.tipped(k) > 0 { return false; } self.store.tips.insert(k.into(), 1); self.store.keep(); self.hint(s, 6.); true }
     fn tipped(&self, k: &str) -> u32 { self.store.tips.get(k).copied().unwrap_or(0) }
@@ -431,9 +439,9 @@ impl App {
         if std::mem::take(&mut self.new_detail) { self.step = 0; self.detail(stage); }
         self.pace(stage, real);
         let (wf, hf) = (w as f32, h as f32);
-        self.u = (wf / 1000.).min(hf / 720.).max(0.7);
-        // a window that is much taller than wide gets a frame of colour above and below
-        let tall = hf.min(wf * 0.95);
+        self.u = if self.touch { self.density.min(wf / 340.).min(hf / 600.) } else { (wf / 1000.).min(hf / 720.).max(0.7) };
+        // on a computer, a window that is much taller than wide gets a frame of colour above and below
+        let tall = if self.touch { hf } else { hf.min(wf * 0.95) };
         self.area = rect(0., ((hf - tall) / 2.).round(), wf, tall.round());
         self.wipe = (self.wipe - real).max(0.);
         let clear = self.dialog.is_none();
@@ -447,7 +455,7 @@ impl App {
         match self.screen {
             Screen::Menu => { self.clock = if self.calm { 1. } else { self.clock + real }; self.menu_step(real); }
             Screen::Game => {
-                if self.editing.is_some() { self.clock += real; self.fx.step(real, real); }
+                if self.editing.is_some() { self.clock += real; self.fx.step(real, real); self.cam[1] = 350. + self.edit_lift(); }
                 if !self.paused || self.done_shown && self.g().phase == Phase::Won { self.advance(real); }
             }
         }
@@ -469,7 +477,7 @@ impl App {
     }
     /// The 3D picture, drawn less often when nothing is moving.
     fn scene(&mut self, stage: &mut Stage, real: f64) {
-        let size = [self.area.w, self.area.h].map(|v| ((v * self.ratio).round() as u32).max(8));
+        let size = [self.area.w, self.area.h].map(|v| ((v * self.sharp()).round() as u32).max(8));
         let key = [size[0], size[1], self.step, self.store.light as u32];
         if self.scene.as_ref().is_none_or(|s| s.1 != key) {
             let t = crate::gpu::texture(&stage.gpu.device, size[0], size[1], stage.gpu.format, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
@@ -490,8 +498,8 @@ impl App {
         self.jolted = jolt;
         let pops: Vec<usize> = self.pops.iter().map(|q| q.0).collect();
         let grown = if menu { self.store.grown() } else { vec![] };
-        let tilt = if self.calm { 0. } else { self.ui.input.mouse[0] / self.area.w.max(1.) * 2. - 1. };
-        let hero = menu.then(|| self.menu.hero(self.u).map(|v| v * self.ratio)).map(|h| [h[0], h[1] - self.area.y * self.ratio, h[2]]);
+        let tilt = if self.calm || self.ui.input.mouse[0] < 0. { 0. } else { self.ui.input.mouse[0] / self.area.w.max(1.) * 2. - 1. };
+        let hero = menu.then(|| self.menu.hero(self.u).map(|v| v * self.sharp())).map(|h| [h[0], h[1] - self.area.y * self.sharp(), h[2]]);
         stage.draw(&View { game: self.game.as_ref().filter(|_| !menu), marks: &self.marks, world: self.world, hour: if menu { 0 } else { self.id.hour() }, clock: self.clock, dt: (real * if idle { 6. } else { 1. }) as f32, cam: self.cam, jolt, angle: self.angle, kick: self.kick as f32, cheer: self.cheer as f32, squash: self.squash as f32, gloom: self.gloom > 0., snub: self.snub > 0., tilt, powered: self.powered, hit: self.hit,
             petals: &self.fx.petals, sparks: &self.fx.sparks, pops: &pops, drop: &DROPS[self.store.drop], calm: self.calm, hero, grown: &grown }, &self.scene.as_ref().unwrap().0);
         self.shown_balls = self.game.as_ref().map_or(vec![], |g| g.balls.clone());
@@ -518,7 +526,7 @@ impl App {
         let i = self.ui.input.clone();
         if self.screen != Screen::Game { return; }
         let p = self.field().back(at);
-        if self.editing.is_some() { if self.dialog.is_none() { self.edit_mouse(p, &i); } return; }
+        if self.editing.is_some() { let p = self.through_camera([0.; 2]).back(at); if self.dialog.is_none() { self.edit_mouse(p, &i); } return; }
         if self.paused || self.dialog.is_some() { self.aiming = false; self.fast = false; self.last_mouse = at; return; }
         let phase = self.g().phase;
         let on_pause = self.pause_box().holds(p);
@@ -535,6 +543,7 @@ impl App {
             self.fast = false;
             if self.aiming { self.aiming = false; if phase == Phase::Aim && p[1] as f64 > ORIGIN.1 + 6. { self.fine = None; self.still = None; let a = self.angle; self.game.as_mut().unwrap().fire(a); } }
         }
+        if !i.down { self.aiming = false; self.fast = false; } // also when a touch is taken away by the system
         self.steady();
     }
     fn keys(&mut self, k: &Keys, real: f64) {
@@ -552,11 +561,17 @@ impl App {
     }
     fn can_aim(&self) -> bool { self.screen == Screen::Game && !self.paused && self.editing.is_none() && self.dialog.is_none() && self.g().phase == Phase::Aim }
     fn turn(&mut self, by: f64) { self.moved = true; self.angle = (self.angle + by).clamp(-MAX_AIM, MAX_AIM); }
+    /// Back on a phone: out of a card, a garden or the planting. False on the title page, where there is nothing left to leave but the game.
+    pub fn back(&mut self) -> bool {
+        if self.dialog.is_none() && self.screen == Screen::Menu { return false; }
+        self.keys(&Keys { hit: vec![Key::Pause], ..Default::default() }, 0.);
+        true
+    }
     /// The window lost or regained the player's attention.
     pub fn attend(&mut self, here: bool) { self.sound.sleep(!here); if !here && self.screen == Screen::Game { self.pause(); } }
 
     // ---------- drawing over the garden ----------
-    fn pause_box(&self) -> Rect { rect(356., 8., 38., 38.) }
+    fn pause_box(&self) -> Rect { if self.touch { rect(350., 5., 44., 44.) } else { rect(356., 8., 38., 38.) } }
     fn tell(&mut self, d: f64) {
         self.hint.1 -= d;
         self.hint.2 = (self.hint.2 + if self.hint.1 > 0. { 1. } else { -1. } * d as f32 * 4.).clamp(0., 1.);
@@ -579,7 +594,7 @@ impl App {
         ui.alpha = 1.;
     }
     fn draw_note(&mut self) {
-        let (u, t) = (self.u, self.note.1 as f32);
+        let (u, t, low) = (self.u, self.note.1 as f32, self.safe[1] / self.u);
         let ui = &mut self.ui;
         let (vw, vh) = (ui.size[0] / u, ui.size[1] / u);
         ui.at = Place { k: u, x: 0., y: 0. };
@@ -587,7 +602,7 @@ impl App {
             let k = ((3.2 - t) / 0.35).min(t / 0.35).clamp(0., 1.);
             ui.alpha = k;
             let wide = ui.width(&self.note.0, 17., Weight::Heavy) + 36.;
-            let r = rect(vw / 2. - wide / 2., vh - 54. + (1. - k) * 80., wide, 40.);
+            let r = rect(vw / 2. - wide / 2., vh - 54. - low + (1. - k) * 80., wide, 40.);
             ui.fill(r, 16., crate::ui::GOLD);
             let y = r.y + 9. + ui.stand(17., 23.8);
             ui.text(&self.note.0, vw / 2., y, 17., Weight::Heavy, crate::ui::INK, Side::Middle);
@@ -655,8 +670,8 @@ impl App {
         self.fx.draw_rings(&mut self.ui); self.fx.draw_words(&mut self.ui);
 
         // the score and the pause button sit above the camera
-        self.ui.at = field;
         if self.editing.is_some() { self.draw_edit(); return; }
+        self.ui.at = field;
         if z < 1.05 {
             let (g, ui) = (self.game.as_ref().unwrap(), &mut self.ui);
             ui.label(&fmt(self.shown), 14., 32., 25., Weight::Heavy, CREAM, Side::Left);

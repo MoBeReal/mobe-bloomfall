@@ -1,6 +1,7 @@
 //! Plays the whole game without a window and takes pictures, for checking screens:
 //! cargo run --profile quick --example tour -- <width> <height> <folder> <step> ...
 //! Steps: wait:<seconds>  move:<x>,<y>  click:<x>,<y>  press:<x>,<y>  release  wheel:<n>  key:<space|esc|tab|left|right|undo>  open:<level id>  start  fire:<angle>  step:<seconds> (without drawing)
+//! touch:<screen density>[,<covered at the top>] (the phone version; click, press and move are then a finger)
 //! find:<event, such as Finale or Catch>  see:<event>  until:<fly|aim|won|lost|bloom>  drops:<n>  wake:<buds left>  shot:<name>  save:<file> (loads a save first)  speed
 use bloomfall::{gpu::{save_png, texture, Gpu}, game::{PegKind, Phase}, play::{App, Key, Keys}, save::{Id, Store}, sound::Sound, stage::Stage, ui::Input};
 use wgpu::*;
@@ -18,17 +19,18 @@ fn main() {
     let view = out.create_view(&Default::default());
     let (mut mouse, mut down) = ([w as f32 / 2., 5.], false);
     const D: f64 = 1. / 60.;
-    let mut go = |app: &mut App, stage: &mut Stage, i: Input, k: Keys| { app.frame(stage, w, h, i, &k, D, &view); app.store.pace = 0; stage.gpu.device.poll(PollType::wait_indefinitely()).unwrap(); };
+    let go = |app: &mut App, stage: &mut Stage, i: Input, k: Keys| { app.frame(stage, w, h, i, &k, D, &view); app.store.pace = 0; stage.gpu.device.poll(PollType::wait_indefinitely()).unwrap(); };
     for s in &a[3..] {
         let (c, v) = s.split_once(':').unwrap_or((s, ""));
         let xy = || { let (x, y) = v.split_once(',').unwrap(); [x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap()] };
         let num = || v.parse::<f64>().unwrap();
         let plain = |m: [f32; 2], d: bool| Input { mouse: m, down: d, ..Default::default() };
         match c {
+            "touch" => { let (k, top) = v.split_once(',').unwrap_or((v, "0")); app.handheld(k.parse().unwrap(), [top.parse().unwrap(), 0.]); mouse = [-1e4; 2]; go(&mut app, &mut stage, plain(mouse, false), Keys::default()); }
             "wait" => for _ in 0..(num() * 60.).ceil() as usize { go(&mut app, &mut stage, plain(mouse, down), Keys::default()); },
             "move" => { mouse = xy(); go(&mut app, &mut stage, plain(mouse, down), Keys::default()); }
             "press" => { mouse = xy(); down = true; go(&mut app, &mut stage, Input { pressed: true, ..plain(mouse, true) }, Keys::default()); }
-            "release" => { down = false; go(&mut app, &mut stage, Input { released: true, ..plain(mouse, false) }, Keys::default()); }
+            "release" => { down = false; go(&mut app, &mut stage, Input { released: true, ..plain(mouse, false) }, Keys::default()); if app.touch { mouse = [-1e4; 2]; } }
             "click" => { mouse = xy(); go(&mut app, &mut stage, Input { pressed: true, ..plain(mouse, true) }, Keys::default()); go(&mut app, &mut stage, Input { released: true, ..plain(mouse, false) }, Keys::default()); }
             "wheel" => { go(&mut app, &mut stage, Input { wheel: num() as f32, ..plain(mouse, false) }, Keys::default()); for _ in 0..30 { go(&mut app, &mut stage, plain(mouse, false), Keys::default()); } }
             "key" => { let k = match v { "space" => vec![Key::Drop], "esc" => vec![Key::Pause], "left" => vec![Key::Left], "right" => vec![Key::Right], "undo" => vec![Key::Undo], _ => vec![] }; go(&mut app, &mut stage, Input { enter: v == "space", tab: (v == "tab") as i32, ..plain(mouse, false) }, Keys { hit: k, ..Default::default() }); }

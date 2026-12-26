@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pond">#0e2f3a</color>
+    <style name="Game" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/pond</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

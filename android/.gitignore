@@ -1,0 +1,6 @@
+/.gradle
+/build
+/jni
+/local.properties
+/signing.properties
+*.jks

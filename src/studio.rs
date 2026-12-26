@@ -1,4 +1,4 @@
-//! Pictures worked out when the game starts: the studio that shiny things reflect, and soft noise for painted ground.
+//! The studio that shiny things reflect, and soft noise for painted ground.
 use crate::num::Rng;
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
@@ -23,6 +23,12 @@ fn room(d: Vec3) -> Vec3 {
 
 pub const WIDE: usize = 256;
 pub const TALL: usize = 128;
+/// The studio as the graphics card takes it. Working it out takes a slow phone seconds, so `examples/studio.rs` did that beforehand.
+pub fn ready() -> Vec<u8> {
+    let mut out = Vec::with_capacity(WIDE * TALL * 7 * 8);
+    std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&include_bytes!("../assets/studio.z")[..]), &mut out).expect("a sound picture");
+    out
+}
 /// Seven pictures of the room, one above the other: sharp, then ever blurrier, and last the plain light from each side.
 pub fn studio() -> Vec<f32> {
     const N: usize = 160;
@@ -77,4 +83,15 @@ pub fn noise() -> Vec<Vec<u8>> {
         size = half;
     }
     levels
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_packed_studio_is_up_to_date() {
+        let (a, b) = (super::ready(), crate::gpu::halves(&super::studio()));
+        assert_eq!(a.len(), b.len());
+        // neighbouring numbers in this form differ by one, and processors may round differently
+        for (x, y) in a.chunks(2).zip(b.chunks(2)) { let n = |q: &[u8]| i16::from_le_bytes([q[0], q[1]]) as i32; assert!((n(x) - n(y)).abs() <= 2, "run: cargo run --release --example studio"); }
+    }
 }

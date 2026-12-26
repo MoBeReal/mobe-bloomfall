@@ -1,7 +1,9 @@
 //! Music and effects, all made in code: no audio files. The game sends short orders; the sound card's own thread plays them.
 use crate::num::Rng;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 
 const N: i32 = -99; // a rest
 /// One tune per garden, eight half-beats a bar, over the chords below.
@@ -51,16 +53,22 @@ impl Tone {
 enum Order { Play(Tone), World(usize, bool), Level(u8), Hush(bool), Duck(f64), On(bool, bool), Sleep(bool) }
 
 /// The game's side: turns what happens into notes in the key of the garden.
-pub struct Sound { to: Sender<Order>, world: usize, hushed: bool, _stream: Option<cpal::Stream> }
+pub struct Sound { to: Sender<Order>, world: usize, hushed: bool, synth: Option<Arc<Mutex<Synth>>>, stream: Option<cpal::Stream>, /** the device went away */ gone: Arc<AtomicBool> }
 
 impl Sound {
     /// Opens the sound card. Without one the game simply stays silent.
     pub fn new() -> Sound {
         let (to, from) = channel();
-        Sound { to, world: 0, hushed: false, _stream: open(from) }
+        let gone = Arc::new(AtomicBool::new(false));
+        let (synth, stream) = open(from, &gone).unzip();
+        Sound { to, world: 0, hushed: false, synth, stream, gone }
     }
-    pub fn silent() -> Sound { Sound { to: channel().0, world: 0, hushed: false, _stream: None } }
-    pub fn is_silent(&self) -> bool { self._stream.is_none() }
+    pub fn silent() -> Sound { Sound { to: channel().0, world: 0, hushed: false, synth: None, stream: None, gone: Default::default() } }
+    pub fn is_silent(&self) -> bool { self.stream.is_none() }
+    /// Gives the sound card back while the game is out of sight, and takes it again. The music carries on where it was.
+    pub fn rest(&mut self, yes: bool) { self.stream = None; if !yes { self.gone.store(false, Ordering::Relaxed); self.stream = self.synth.as_ref().and_then(|s| listen(s, &self.gone)); } }
+    /// Moves to the new device after headphones were plugged in or pulled out.
+    pub fn mend(&mut self) { if self.stream.is_some() && self.gone.load(Ordering::Relaxed) { self.rest(false); } }
     fn send(&self, o: Order) { let _ = self.to.send(o); }
     fn play(&self, t: Tone) { self.send(Order::Play(t)); }
     fn note(&self, i: i64) -> f64 { let (u, n) = (&TUNES[self.world], i.clamp(0, 21) as usize); hz(u.root + u.scale[n % 5] + 12 * (n / 5) as i32) }
@@ -122,13 +130,22 @@ impl Sound {
 }
 impl Default for Sound { fn default() -> Self { Self::new() } }
 
-fn open(from: Receiver<Order>) -> Option<cpal::Stream> {
+fn open(from: Receiver<Order>, gone: &Arc<AtomicBool>) -> Option<(Arc<Mutex<Synth>>, cpal::Stream)> {
+    let rate = cpal::default_host().default_output_device()?.default_output_config().ok()?.sample_rate();
+    let synth = Arc::new(Mutex::new(Synth::new(rate as f64, from)));
+    let stream = listen(&synth, gone)?;
+    Some((synth, stream))
+}
+/// Connects the synth to the sound card.
+fn listen(synth: &Arc<Mutex<Synth>>, gone: &Arc<AtomicBool>) -> Option<cpal::Stream> {
     let device = cpal::default_host().default_output_device()?;
     let config = device.default_output_config().ok()?;
-    let (channels, mut synth) = (config.channels() as usize, Synth::new(config.sample_rate() as f64, from));
-    let mut fill = move |put: &mut dyn FnMut(usize, f32), n: usize| for i in 0..n / channels { let s = synth.next(); for c in 0..channels { put(i * channels + c, if channels == 1 { (s[0] + s[1]) / 2. } else if c < 2 { s[c] } else { 0. }); } };
-    let oops = |e| eprintln!("sound: {e}");
-    let c = config.config();
+    let rate = synth.lock().ok()?.rate as u32;
+    let (channels, synth, gone) = (config.channels() as usize, synth.clone(), gone.clone());
+    let fill = move |put: &mut dyn FnMut(usize, f32), n: usize| { let Ok(mut synth) = synth.lock() else { return }; for i in 0..n / channels { let s = synth.next(); for c in 0..channels { put(i * channels + c, if channels == 1 { (s[0] + s[1]) / 2. } else if c < 2 { s[c] } else { 0. }); } } };
+    let oops = move |e: cpal::Error| { if matches!(e.kind(), cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated) { gone.store(true, Ordering::Relaxed); } eprintln!("sound: {e}"); };
+    let mut c = config.config();
+    c.sample_rate = rate;
     let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => device.build_output_stream(c, move |d: &mut [f32], _: &_| { let n = d.len(); fill(&mut |i, v| d[i] = v, n) }, oops, None),
         cpal::SampleFormat::I16 => device.build_output_stream(c, move |d: &mut [i16], _: &_| { let n = d.len(); fill(&mut |i, v| d[i] = (v * 32767.) as i16, n) }, oops, None),
@@ -267,7 +284,7 @@ mod tests {
     fn every_tune_and_effect_plays_and_ends() {
         for w in 0..11 { let a = listen(vec![Order::World(w, w % 2 == 0), Order::Level(3)], 3); assert!(a.iter().any(|q| q.0 > 0.01), "tune {w}"); }
         let (to, from) = channel();
-        let mut s = Sound { to, world: 3, hushed: false, _stream: None };
+        let mut s = Sound { to, world: 3, hushed: false, synth: None, stream: None, gone: Default::default() };
         s.on(true, false); s.hush(true); s.hush(false); s.duck(1.); s.fire(); s.hit(5, true); s.tap(500.); s.chime(true); s.pop(3); for g in 0..11 { s.power(g); } s.skill(); s.firefly(); s.breath(); s.rise(4); s.sigh(); s.split(); s.echo(2); s.ride(); s.leave(); s.plip(3); s.whoosh(4); s.bang(2); s.lost(); s.boing(); s.crack(); s.hop(); s.finale();
         let mut synth = Synth::new(48000., from);
         let mut peak = 0f32;

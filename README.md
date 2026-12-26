@@ -1,6 +1,6 @@
 # Bloomfall
 
-Drop the dew and wake every coral bud. A 3D peg-shooter in 11 gardens, for Windows and the browser.
+Drop the dew and wake every coral bud. A 3D peg-shooter in 11 gardens, for Windows, Android and the browser.
 
 ![A level at the pond: aim the bellflower, and the drop bounces from bud to bud](docs/screenshot.png)
 
@@ -13,12 +13,16 @@ the first time, because the program isn't digitally signed: choose **More info**
 You need Windows 10 or 11 (64-bit) and a graphics card with Vulkan or DirectX 12. *Light graphics*, at the bottom of the menu,
 helps on slower machines.
 
+**Android:** get the latest `Bloomfall-…-android.apk` from the same page and open it on the phone. Android asks you to allow
+installs from the app you opened it with, and may warn that it doesn't come from the Play Store. You need Android 9 or later, a
+64-bit phone and Vulkan graphics. The app asks for no permissions and needs no internet. It is new and has so far been tested mostly on an emulated phone.
+
 ## The game
 
 There are 33 levels, 24 trials, a new garden every day, endless mode, 11 gardeners with
 their own powers, field notes, and *My gardens*, where you make your own levels and share them as codes.
 
-The Windows and browser versions have the same levels and rules, and the codes work in both. Each keeps its own progress.
+The Windows, Android and browser versions have the same levels and rules, and the codes work in all of them. Each keeps its own progress.
 
 ![A level in the blossom court, with buds on swinging strings](docs/blossom.png)
 
@@ -34,7 +38,8 @@ The Windows and browser versions have the same levels and rules, and the codes w
 | Full screen | F11 or Alt+Enter, or the button at the bottom of the menu |
 | Editor | Ctrl+Z to undo, Ctrl+C and Ctrl+V for codes |
 
-On a phone or tablet, the browser version works by touch: drag to aim and let go to drop.
+On a phone or tablet, drag to aim and let go to drop. Keep still for a moment to aim very finely, and hold the screen to speed up
+a falling drop.
 
 On Windows, progress is in `%APPDATA%\Bloomfall\save.json`. If something goes wrong, `problem.txt` in the same folder says what.
 
@@ -72,6 +77,7 @@ Any host for static files can serve the `web` folder as it is.
 | `src/sound.rs` | Music and sound effects, all made while playing |
 | `src/save.rs`, `notes.rs` | Progress and field notes |
 | `src/main.rs` | The window, keyboard and mouse |
+| `android/` | The Android app around the same game |
 | `assets/` | Gardens and characters as 3D data, icons, lettering |
 | `tools/` | Scripts that made `assets/` and the recorded games from the browser version |
 | `examples/` | Playing without a window and saving pictures |

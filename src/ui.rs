@@ -264,6 +264,10 @@ impl Ui {
         let set: Vec<_> = s.chars().enumerate().filter(|(_, c)| *c != ' ').filter_map(|(i, c)| { let (k, dy) = pose(i)?; let (a, b) = (f(self, i), f(self, i + 1)); Some((c.to_string(), left + (a + b) / 2. - (b - a) / 2. * k, y + dy, size * k.max(0.01))) }).collect();
         for pass in 0..3 { for (c, x, y, z) in &set { let (dy, ink, line) = match pass { 0 => (size * 0.08, rgb(0x2e1640), stroke * z), 1 => (0., rgb(0x5a2f6e), stroke * z), _ => (0., WHITE, 0.) }; self.run(c, *x, y + dy, *z, Weight::Heavy, ink, line, 0., pass == 2); } }
     }
+    /// The size at which every word of a text fits into a width: the given one, or less.
+    pub fn fit(&self, s: &str, size: f32, w: Weight, room: f32) -> f32 { size * (room / s.split(' ').map(|q| self.width(q, size, w)).fold(1., f32::max)).min(1.) }
+    /// Forgets the press that is still held, so letting go clicks nothing.
+    pub fn let_go(&mut self) { self.from = [-1e6; 2]; }
     /// Breaks text into lines. `even` makes the lines about the same length.
     pub fn wrap(&self, s: &str, size: f32, w: Weight, wide: f32, even: bool) -> Vec<String> {
         let cut = |wide: f32| { let mut out = vec![String::new()]; for q in s.split(' ') { let l = out.last_mut().unwrap(); let t = if l.is_empty() { q.to_string() } else { format!("{l} {q}") }; if !l.is_empty() && self.width(&t, size, w) > wide { out.push(q.into()); } else { *l = t; } } out };
