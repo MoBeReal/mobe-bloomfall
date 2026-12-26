@@ -210,6 +210,22 @@ export function firefly() { // a visitor with a lantern for a tail
   const lamp = mesh(paint(put(sph(1, 20, 16), 0, -4, 0, 0, 0, 0, 4.8, 6, 4.8), (x, y) => mix('#ffae2a', '#fff6b8', (y + 9) / 8)), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .3, emissive: '#ffc02a', emissiveIntensity: 1.1 }), false, false);
   const g = G(body, lamp); g.userData.wings = [-1, 1].map(s => { const w = wing(15, 5.5, '#ffffff', '#fff0b0'); w.position.set(s * 2, 4, -3); w.userData.s = s; g.add(w); return w; }); return g;
 }
+export function cage() { // a ball of brambles, about 50 across, with a gardener inside
+  const p = [], bark = ['#8a5a3c', '#6e4430', '#a06a44'], at = new THREE.Vector3(); let q = 11; const R = () => (q = (q * 16807) % 2147483647) / 2147483647;
+  for (const [x, y, z, r] of [[0, .3, 0, 24], [0, 1.35, .1, 24.4], [0, 2.4, -.1, 23.6], [1.571, 0, 0, 24.2], [1.25, 0, .4, 23.8]]) {
+    p.push(paint(put(new THREE.TorusGeometry(r, 1.7, 7, 44), 0, 0, 0, x, y, z), bark[p.length % 3])); const e = new THREE.Euler(x, y, z);
+    for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + R(), out = at.set(Math.cos(a), Math.sin(a), 0).applyEuler(e).clone(), g = new THREE.ConeGeometry(1.5, 6, 6).translate(0, 3, 0).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), out)); p.push(paint(put(g, out.x * r, out.y * r, out.z * r), '#f0c8a0')); }
+  }
+  for (let i = 0; i < 7; i++) { const a = i / 7 * TAU + .3; p.push(put(blade(9, 3, { curl: .3, tip: '#9bd860', base: '#3a8a44', nu: 5, nv: 2 }), Math.cos(a) * 24, Math.sin(a) * 24, 4, .3, 0, a - 1)); }
+  return G(mesh(merge(p), clay({ roughness: .8 }), true, false));
+}
+export function magpie() { // Jinx, who has flown off with the garden key
+  const ink = (x, y) => mix('#1c2450', '#4a6ad0', (y + 12) / 34), g = new THREE.Group();
+  const body = mesh(merge([blob(ink, 0, 0, 0, 13, 14, 12), blob('#fdf8f0', 0, -4, 3.4, 10.4, 9.5, 9.8), blob(ink, 0, 14, 2, 11, 10, 10.5), ...eyes(-4.4, 15.4, 10.4, 3.4), ...eyes(4.4, 15.4, 10.4, 3.4),
+    paint(put(new THREE.ConeGeometry(2.8, 9, 10), 0, 11.4, 15.5, 1.45), '#ffb02e'), ...[-1, 0, 1].map(s => blob(ink, s * 4.5, -9 - Math.abs(s) * -2, -13, 2.6, 13, 2, 0, 12, 8)), ...[-1, 1].map(s => paint(taper([[s * 3.5, -12, 3], [s * 3, -17, 5], [s * 1, -20, 6]], [1, .9, .8], 6, 5), '#ffb02e')), ...[-1, 0, 1].map(s => paint(put(new THREE.ConeGeometry(1.3, 6, 6), s * 2.4, 25 - Math.abs(s), 0, -.3, 0, -s * .4), '#3a54b0'))]), clay({ roughness: .45 }));
+  const key = mesh(merge([paint(put(new THREE.TorusGeometry(4.6, 1.5, 8, 20), 0, -23, 7), '#ffd23a'), paint(put(new THREE.CylinderGeometry(1.3, 1.3, 14, 8), 0, -34, 7), '#ffc020'), paint(put(new THREE.BoxGeometry(5, 2.2, 2), 2.6, -39.5, 7), '#ffc020'), paint(put(new THREE.BoxGeometry(4, 2.2, 2), 2.2, -35.5, 7), '#ffc020')]), clay({ roughness: .25, emissive: '#ff9a00', emissiveIntensity: .35 }));
+  key.name = 'key'; g.add(body, key); g.userData.wings = [-1, 1].map(s => { const w = mesh(merge([blob(ink, s * 11, 0, 0, 12, 7, 2, 0, 16, 10), blob('#fdf8f0', s * 17, -1, .6, 7, 4.6, 2, 0, 14, 8), blob('#4a8af0', s * 8, -4, 1, 7, 2.4, 1.8, 0, 12, 8)]), clay({ roughness: .5 })); w.position.set(s * 9, 4, -2); w.userData.s = s; w.name = 'wing'; g.add(w); return w; }); return g;
+}
 export function moveGardener(g, t, cheer = 0) {
   const u = g.userData; u.lid.visible = blinking(t, u.seed) && t > .5; if (u.wings) for (const w of u.wings) { const [sp, am, rest] = u.flap; if (w.isGroup) w.rotation.y = -w.userData.s * (Math.sin(t * sp) * am + .15); else w.rotation.set(0, w.userData.s * Math.sin(t * sp) * am, w.userData.s * (rest + Math.sin(t * sp) * .12)); }
   g.rotation.set(Math.sin(t * 1.7) * .06, Math.sin(t * 1.1) * .28 + cheer * Math.sin(t * 13) * .4, Math.sin(t * 2.1) * .05);

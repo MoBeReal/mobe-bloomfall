@@ -16,6 +16,7 @@ for (let i = 0; i < Core.LEVELS.length; i++) for (let k = 0; k < 4; k++) play(['
 for (let i = 0; i < Core.TRIALS.length; i++) play(['trial', i], Core.trialLevel(i), Core.TRIALS[i].g, i * 13 + 3);
 for (let m = 1; m <= 12; m++) for (const d of [1, 6, 11, 17, 24, 25, 28]) play(['daily', 20260000 + m * 100 + d], Core.dailyLevel(20260000 + m * 100 + d), (m + d) % 11, m * d);
 for (let s = 1; s < 5; s++) for (let n = 0; n < 12; n++) play(['wild', s * 7654321, n], Core.wildLevel(s * 7654321, n), (s + n) % 11, s * n + 1);
+for (let i = 0; i < Core.FINALES.length; i++) for (let k = 0; k < 4; k++) play(['finale', i], Core.finaleLevel(i), Core.FINALES[i].g, i * 17 + k);
 // runs with gifts, chosen from the same offers the player sees
 for (let s = 1; s < 8; s++) for (let n = 0, have = {}; n < 9; n++) { const o = Core.offer(s * 7654321, n, have, s, [0, 2, 5, s, 10]); play(['wild', s * 7654321, n, o.ids, o.guest], Core.wildLevel(s * 7654321, n), (s + n) % 11, s * n + 1, { ...have }); const k = o.ids[(s + n) % o.ids.length]; have[k] = (have[k] || 0) + 1; }
 play(['mine', Mine.HEART], Mine.level(Mine.HEART), 0, 9);

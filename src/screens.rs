@@ -1,7 +1,7 @@
 //! The title page with its shelves, and the cards that come up before, during and after a garden.
 use crate::art::{DROPS, GARDENERS, WORLDS};
 use crate::game::{offer, Game, Gifts, PegKind, Phase, GIFTS};
-use crate::levels::{Goal, Level, LEVELS, LEVEL_COUNT, TRIALS};
+use crate::levels::{Goal, Level, FINALES, LEVELS, LEVEL_COUNT, TRIALS};
 use crate::mine::{Plot, HEART, LEAST};
 use crate::notes;
 use crate::play::{count, fmt, App, Key, Screen, Wish};
@@ -176,7 +176,13 @@ impl App {
             let about = self.ui.wrap(&format!("{} {}", GARDENERS[n].name, GARDENERS[n].text), 17., Bold, wide - 78., false);
             let more = (32.8 + about.len() as f32 * 23.8 - 61.).max(0.);
             let card_h = card_h + (0..3).map(|j| self.extra(LEVELS[n * 3 + j].name, "", cw)).fold(0., f32::max);
-            let h = 26. + 66. + more + 16. + card_h + 30.;
+            // the finale has a card of its own below the three levels
+            let (f, ready) = (&FINALES[n], self.store.finale_open(n));
+            let told = if ready { f.text.to_string() } else { format!("The finale. Clear {} to open it.", LEVELS[n * 3 + 2].name) };
+            let room = wide - 28. - 46. - 30. - 24.;
+            let text_h = 18.7 + self.ui.wrap(&told, 14., Medium, room, false).len() as f32 * 17.5;
+            let last_h = text_h.max(46.) + 19.;
+            let h = 26. + 66. + more + 16. + card_h + 12. + last_h + 30.;
             let r = rect(0., y, vw, h);
             let mid = rgb(*mid);
             self.ui.fill(r, 0., mid); self.ui.view(n, r);
@@ -195,6 +201,16 @@ impl App {
                 let note = best.map_or(if open { "Ready".into() } else { "Locked".to_string() }, |b| fmt(b.score as f64));
                 if self.card(r, &dots, map_h, LEVELS[i].name, &note, open, Some(best.map_or(0, |b| b.stars))) { act = Some(Act::Intro(id)); }
             }
+            let r = rect(side, y + 108. + more + card_h + 12., wide, last_h);
+            let (hit, dy) = self.ui.plate(r, 16., if ready { rgb(0xffe3a0) } else { rgba(0x180e38, 0.62) }, ready, !ready);
+            let c = if ready { INK } else { CREAM };
+            let (pic, dim) = (rect(r.x + 14., r.cy() - 23. + dy, 46., 46.), WHITE.fade(if ready { 1. } else { 0.4 }));
+            match f.who { Some(g) => self.ui.image(Pic::Face(g, Face::Calm), pic, [0., 0., 1., 1.], 0., dim, 0.), None => self.ui.icon(Icon::Jinx, pic, dim) }
+            let (ty, a) = (r.cy() - text_h / 2. + dy, self.ui.stand(17., 18.7));
+            self.ui.text(f.name, r.x + 72., ty + a, 17., Bold, c, Side::Left);
+            lines(&mut self.ui, &told, r.x + 72., ty + 18.7, room, 14., 17.5, Medium, c);
+            flower(&mut self.ui, self.store.best(Id::Finale(n)).is_some(), rect(r.x + r.w - 44., r.cy() - 15. + dy, 30., 30.), c);
+            if hit { act = Some(Act::Intro(Id::Finale(n))); }
             y += h;
         }
         // ---- the player's own
@@ -448,6 +464,20 @@ impl App {
         let (full, trial, wild, tally, drops) = (g.full, g.trial, g.level.wild > 0, g.tally, g.drops_left as i64);
         let (points, own) = (g.level.points as f64, g.level.daily.is_some() || g.level.mine);
         if !won { self.sound.chime(false); }
+        if let (Id::Finale(k), Some(f)) = (self.id, g.level.boss) {
+            let next = won && k + 1 < FINALES.len();
+            let text = match f.who {
+                Some(g) if won => format!("{} is back with the others.", GARDENERS[g].name),
+                Some(_) => "The brambles have grown back. Aim straight for the cage.".into(),
+                None if won && next => "Jinx dropped the key and flew off. This garden is safe.".into(),
+                None if won => "Jinx has given everything back, and all eleven gardens are safe.".into(),
+                None => "Watch which way Jinx turns, and drop a little ahead.".into(),
+            };
+            let mut b = vec![(Act::Menu, "Gardens"), (Act::Intro(self.id), if won { "Again" } else { "Try again" })];
+            if next { b.push((Act::Intro(Id::Stock(k * 3 + 3)), "Next garden")); }
+            let big = if won { Part::Big(fmt(score), 46.) } else { Part::Big(format!("{} of {} hits", tally.boss, f.n), 25.) };
+            return self.open(Dialog::new(vec![Part::Title(if won { f.done } else { "Not this time" }.into()), big, Part::Text(text), row(&b)]).crowned(if won { Face::Glad } else { Face::Low }));
+        }
         if let Some(t) = trial {
             let Id::Trial(k) = self.id else { return };
             let next = won && k + 1 < TRIALS.len() && self.store.trial_open(k + 1);
@@ -484,8 +514,8 @@ impl App {
             let s = self.stars;
             p.push(Part::Goals([(s & 1 > 0, "All coral buds bloomed".into()), (s & 2 > 0, "3 drops to spare".into()), (s & 4 > 0, format!("Score {}", fmt(points)))]));
             let mut b = vec![(Act::Menu, "Gardens"), (Act::Intro(self.id), "Again")];
-            let next = matches!(self.id, Id::Stock(_)) && !own && !last;
-            if let (Id::Stock(i), true) = (self.id, next) { b.push((Act::Intro(Id::Stock(i + 1)), "Next garden")); }
+            let next = matches!(self.id, Id::Stock(_)) && !own;
+            if let (Id::Stock(i), true) = (self.id, next) { b.push(if i % 3 == 2 { (Act::Intro(Id::Finale(i / 3)), "To the finale") } else { (Act::Intro(Id::Stock(i + 1)), "Next garden") }); }
             p.push(row(&b));
             let mut d = Dialog::new(p).crowned(Face::Glad); d.win = true; d.main = next;
             self.open(d);

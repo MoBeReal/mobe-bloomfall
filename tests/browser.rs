@@ -14,6 +14,7 @@ fn same_games_as_the_browser_version() {
         let level = match what[0].as_str().unwrap() {
             "stock" => Level::stock(n(1) as usize),
             "trial" => Level::trial(n(1) as usize),
+            "finale" => Level::finale(n(1) as usize),
             "daily" => Level::daily(n(1), None),
             "wild" => Level::wild(n(1), n(2)),
             _ => Plot::decode(what[1].as_str().unwrap()).unwrap().level("Heart"),

@@ -166,6 +166,7 @@ impl Plot {
             daily: None,
             wild: 0,
             trial: None,
+            boss: None,
             mine: true,
             own: self.encode() != HEART,
             layout: Layout::Mine(self.clone()),

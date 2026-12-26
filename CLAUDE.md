@@ -15,7 +15,7 @@ The `quick` profile is for trying things out: much faster to build, still fast t
 
 ## Things to know
 
-- The rules must match the browser version exactly: `tests/browser.rs` replays 289 recorded games. If the browser's `web/core.js` changes, port the change and record again with `node tools/replays.js web > tests/browser.json`.
+- The rules must match the browser version exactly: `tests/browser.rs` replays 396 recorded games. If the browser's `web/core.js` changes, port the change and record again with `node tools/replays.js web > tests/browser.json`.
 - `num.rs` holds the maths functions as JavaScript computes them. Don't swap them for the standard ones in game rules.
 - 3D models and gardens are exported from the browser version by `node tools/bake.js web`, not modelled here. To change a shape, change `web/models.js` or `web/gardens.js` and bake again.
 - Everything is embedded in the `.exe`.

@@ -161,6 +161,7 @@ pub struct Tally {
     pub air: i64,
     pub strings: i64,
     pub booms: i64,
+    pub boss: i64,
 }
 impl Tally {
     pub fn get(&self, g: Goal) -> i64 {
@@ -177,6 +178,7 @@ impl Tally {
             Goal::Air => self.air,
             Goal::Strings => self.strings,
             Goal::Booms => self.booms,
+            Goal::Boss => self.boss,
         }
     }
 }
@@ -209,11 +211,24 @@ pub enum Event {
     Pad { x: f64 },
     /// The moss threw a missed drop back up.
     Net { x: f64 },
+    /// A hit on the cage or on Jinx, with `left` still to go.
+    Boss { x: f64, y: f64, left: i64 },
+    /// The last of them.
+    Free { x: f64, y: f64 },
     Clear { p: usize },
     Finale { p: usize },
     Pot { i: usize, x: f64, pts: i64 },
     End { chain: i64, shot: i64, cleared: Vec<usize> },
 }
+
+/// What a finale keeps track of: how far along its path Jinx is, which way it flies, and when it was last hit.
+#[derive(Clone, Copy, Debug)]
+pub struct Boss {
+    pub u: f64,
+    pub dir: f64,
+    pub at: f64,
+}
+pub const BOSS_R: f64 = 25.;
 
 #[derive(Clone)]
 pub struct Game {
@@ -237,6 +252,7 @@ pub struct Game {
     pub pad: i32,
     pub longest: i64,
     pub trial: Option<Trial>,
+    pub boss: Option<Boss>,
     pub tally: Tally,
     pub pegs: Vec<Peg>,
     pub caps: Vec<Cap>,
@@ -427,8 +443,10 @@ impl Game {
         let (clouds, prisms) = (movers(&bed.clouds), movers(&bed.prisms));
         let (mut pegs, mut dropped): (Vec<Peg>, usize) = (vec![], 0);
         let roam = |m: &Option<Motion>| m.map_or(0., |m| m.ax.abs());
+        let cage = level.boss.filter(|f| f.who.is_some());
         for s in &bed.p {
-            let near_big = holes.iter().any(|q| hypot(q.x - s.x, q.y - s.y) < 27. + s.h * 0.5)
+            let near_big = cage.is_some_and(|f| hypot(f.x - s.x, f.y - s.y) < BOSS_R + 18. + s.h * 0.5)
+                || holes.iter().any(|q| hypot(q.x - s.x, q.y - s.y) < 27. + s.h * 0.5)
                 || caps.iter().any(|q| hypot(q.p.x - s.x, q.p.y - s.y) < q.r + BUD + s.h * 0.3)
                 || prisms.iter().any(|q| (q.y - s.y).abs() < 31. && (q.x - s.x).abs() < 31. + s.h * 0.4 + roam(&q.m))
                 || clouds.iter().any(|q| (q.y - s.y).abs() < 25. && (q.x - s.x).abs() < roam(&q.m) + 34.);
@@ -472,6 +490,7 @@ impl Game {
             }
         }
         let trial = level.trial;
+        let boss = level.boss.map(|_| Boss { u: 0., dir: 1., at: -9. });
         let mut g = Game {
             level: level.into(),
             gardener,
@@ -492,6 +511,7 @@ impl Game {
             pad: 0,
             longest: 0,
             trial,
+            boss,
             tally: Tally::default(),
             pegs,
             caps,
@@ -526,6 +546,15 @@ impl Game {
 
     pub fn coral_left(&self) -> usize {
         self.pegs.iter().filter(|p| p.kind == PegKind::Coral && !p.lit && !p.gone).count()
+    }
+    /// Where the cage or Jinx is.
+    pub fn boss_at(&self) -> (f64, f64) {
+        let (Some(f), Some(b)) = (self.level.boss, self.boss) else { return (0., 0.) };
+        if f.ax > 0. { (f.x + f.ax * sin(b.u), f.y + f.ay * sin(b.u * 1.6 + 0.6)) } else { (f.x, f.y) }
+    }
+    /// The finale's goal is still to be reached.
+    pub fn boss_up(&self) -> bool {
+        self.level.boss.is_some_and(|f| self.tally.boss < f.n)
     }
     pub fn mult(&self) -> i64 {
         let f = 1. - self.coral_left() as f64 / self.coral_total as f64;
@@ -689,7 +718,7 @@ impl Game {
             }
             self.bulk = false;
         }
-        if coral && !self.finale && self.coral_left() == 0 {
+        if coral && !self.finale && self.boss.is_none() && self.coral_left() == 0 {
             self.finale = true;
             self.pad = 0;
             self.events.push(Event::Finale { p: i });
@@ -795,6 +824,11 @@ impl Game {
         let t = self.t;
         self.pegs.iter_mut().filter(|p| !p.gone).for_each(|p| p.p.at(t));
         self.caps.iter_mut().for_each(|c| c.p.at(t));
+        if self.boss_up() {
+            if let (Some(f), Some(b)) = (self.level.boss, &mut self.boss) {
+                b.u += DT * f.w * b.dir;
+            }
+        }
         self.clouds.iter_mut().for_each(|c| c.at(t));
         self.prisms.iter_mut().for_each(|c| c.at(t));
         if self.phase != Phase::Fly {
@@ -988,6 +1022,9 @@ impl Game {
             self.cap_hits += 1;
             self.events.push(Event::Bounce { x: b.x, y: b.y, c });
         }
+        if self.boss_up() && self.shot_t < 25. {
+            self.knock(b);
+        }
         self.floor(b);
         if b.dead {
             return;
@@ -1005,6 +1042,31 @@ impl Game {
             }
             (b.st, b.sx, b.sy) = (0., b.x, b.y);
         }
+    }
+
+    /// A drop against the cage or Jinx. One bounce counts once.
+    fn knock(&mut self, b: &mut Ball) {
+        let (x, y) = self.boss_at();
+        if !collide(b, &Place::new(x, y, 0., None), 0., BOSS_R, 0.9) {
+            return;
+        }
+        let d = hypot(b.x - x, b.y - y);
+        let (nx, ny) = ((b.x - x) / d, (b.y - y) / d);
+        let vn = b.vx * nx + b.vy * ny;
+        if vn < 300. {
+            b.vx += (300. - vn) * nx;
+            b.vy += (300. - vn) * ny;
+        }
+        if b.vx.abs() < 9. {
+            b.vx += if self.tally.boss % 2 == 1 { -24. } else { 24. };
+        }
+        let Some(q) = self.boss.as_mut().filter(|q| self.t - q.at > 0.35) else { return };
+        q.at = self.t;
+        q.dir = -q.dir;
+        self.tally.boss += 1;
+        self.add(2000);
+        let left = self.level.boss.map_or(0, |f| f.n) - self.tally.boss;
+        self.events.push(if left > 0 { Event::Boss { x, y, left } } else { Event::Free { x, y } });
     }
 
     fn floor(&mut self, b: &mut Ball) {
@@ -1071,6 +1133,7 @@ impl Game {
             air: self.shot_t.floor() as i64,
             strings: self.strung.len() as i64,
             booms: self.booms,
+            boss: self.tally.boss,
         }
     }
 
@@ -1100,6 +1163,7 @@ impl Game {
             air: a.air.max(b.air),
             strings: a.strings.max(b.strings),
             booms: a.booms.max(b.booms),
+            boss: a.boss,
         };
         self.drops_left = self.drops;
         self.full = false;
@@ -1211,12 +1275,16 @@ impl Game {
             f: flags(|p| p.frost),
             gifts: self.gifts,
             net: self.net,
+            boss: self.boss.map(|b| [b.u, b.dir]),
         }
     }
     /// Moving things catch up on the next step.
     pub fn load(level: Level, s: &Saved) -> Option<Game> {
         let mut g = Game::gifted(level, s.g, s.seed, s.gifts);
         g.net = s.net;
+        if let (Some(b), Some([u, dir])) = (&mut g.boss, s.boss) {
+            (b.u, b.dir) = (u, dir);
+        }
         if s.k.len() != g.pegs.len() || s.x.len() != s.k.len() || s.f.len() != s.k.len() {
             return None;
         }
@@ -1262,4 +1330,6 @@ pub struct Saved {
     gifts: Gifts,
     #[serde(default)]
     net: i64,
+    #[serde(default)]
+    boss: Option<[f64; 2]>,
 }

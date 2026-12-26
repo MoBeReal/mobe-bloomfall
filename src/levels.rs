@@ -733,6 +733,7 @@ pub enum Goal {
     Air,
     Strings,
     Booms,
+    Boss,
 }
 
 /// Trials reuse a garden with different rules.
@@ -752,6 +753,44 @@ pub struct Trial {
 const fn tr(name: &'static str, on: usize, g: usize, drops: i32, goal: Goal, n: i64, no_snail: bool, text: &'static str) -> Trial {
     Trial { name, on, g, drops, goal, n, no_snail, text }
 }
+
+/// One last level for each garden: a gardener in a cage of brambles that has to be knocked open, or Jinx the
+/// magpie, who flies about with the garden key and has to be hit.
+#[derive(Clone, Copy, Debug)]
+pub struct Finale {
+    pub name: &'static str,
+    /// The level it borrows.
+    pub on: usize,
+    pub g: usize,
+    pub drops: i32,
+    /// Hits needed.
+    pub n: i64,
+    pub x: f64,
+    pub y: f64,
+    /// How far Jinx flies to either side, and how fast. 0 for a cage.
+    pub ax: f64,
+    pub ay: f64,
+    pub w: f64,
+    /// Who sits in the cage.
+    pub who: Option<usize>,
+    pub done: &'static str,
+    pub text: &'static str,
+}
+
+#[rustfmt::skip]
+pub static FINALES: [Finale; 11] = [
+    Finale { name: "Stop, thief!", on: 1, g: 0, drops: 9, n: 3, x: 200., y: 300., ax: 120., ay: 60., w: 0.7, who: None, done: "Got the key!", text: "Hit Jinx the magpie 3 times to win back the garden key" },
+    Finale { name: "Free Nim", on: 5, g: 0, drops: 9, n: 4, x: 200., y: 370., ax: 0., ay: 0., w: 0., who: Some(1), done: "Nim is free!", text: "Knock the bramble cage 4 times to break it open" },
+    Finale { name: "Magpie over the meadow", on: 8, g: 2, drops: 9, n: 4, x: 200., y: 330., ax: 130., ay: 80., w: 0.8, who: None, done: "Got the key!", text: "Hit Jinx the magpie 4 times to win back the garden key" },
+    Finale { name: "Free Odo", on: 11, g: 2, drops: 9, n: 5, x: 200., y: 300., ax: 0., ay: 0., w: 0., who: Some(3), done: "Odo is free!", text: "Knock the bramble cage 5 times to break it open" },
+    Finale { name: "Hide and peck", on: 13, g: 4, drops: 9, n: 6, x: 200., y: 340., ax: 130., ay: 90., w: 0.8, who: None, done: "Got the key!", text: "Hit Jinx the magpie 6 times to win back the garden key" },
+    Finale { name: "Free Wren", on: 15, g: 4, drops: 9, n: 5, x: 200., y: 370., ax: 0., ay: 0., w: 0., who: Some(5), done: "Wren is free!", text: "Knock the bramble cage 5 times to break it open" },
+    Finale { name: "High tide, low bird", on: 19, g: 6, drops: 9, n: 6, x: 200., y: 360., ax: 140., ay: 100., w: 0.85, who: None, done: "Got the key!", text: "Hit Jinx the magpie 6 times to win back the garden key" },
+    Finale { name: "Free Fenn", on: 22, g: 6, drops: 9, n: 8, x: 200., y: 330., ax: 0., ay: 0., w: 0., who: Some(7), done: "Fenn is free!", text: "Knock the bramble cage 8 times to break it open" },
+    Finale { name: "Head in the clouds", on: 24, g: 8, drops: 9, n: 6, x: 200., y: 360., ax: 140., ay: 100., w: 0.9, who: None, done: "Got the key!", text: "Hit Jinx the magpie 6 times to win back the garden key" },
+    Finale { name: "Free Kiko", on: 27, g: 8, drops: 9, n: 8, x: 200., y: 400., ax: 0., ay: 0., w: 0., who: Some(9), done: "Kiko is free!", text: "Knock the bramble cage 8 times to break it open" },
+    Finale { name: "Jinx's last trick", on: 31, g: 10, drops: 10, n: 6, x: 200., y: 350., ax: 145., ay: 110., w: 1., who: None, done: "Garden saved!", text: "Hit Jinx the magpie 6 times to win back the garden key" },
+];
 
 pub static TRIALS: [Trial; 24] = [
     tr("Chain reaction", 0, 0, 5, Goal::Chain, 12, false, "Bloom 12 buds with one drop"),
@@ -902,6 +941,7 @@ pub struct Level {
     /// Endless: which garden of the run this is, from 1. 0 elsewhere.
     pub wild: i64,
     pub trial: Option<Trial>,
+    pub boss: Option<&'static Finale>,
     pub mine: bool,
     /// Made by the player, and not the example garden.
     pub own: bool,
@@ -911,11 +951,15 @@ pub struct Level {
 impl Level {
     pub fn stock(i: usize) -> Level {
         let l = &LEVELS[i];
-        Level { name: l.name.into(), world: l.world, coral: l.coral, points: l.points, frost: l.frost, share: 0., daily: None, wild: 0, trial: None, mine: false, own: false, layout: Layout::Stock(i) }
+        Level { name: l.name.into(), world: l.world, coral: l.coral, points: l.points, frost: l.frost, share: 0., daily: None, wild: 0, trial: None, boss: None, mine: false, own: false, layout: Layout::Stock(i) }
     }
     pub fn trial(k: usize) -> Level {
         let t = TRIALS[k];
         Level { name: t.name.into(), trial: Some(t), ..Level::stock(t.on) }
+    }
+    pub fn finale(k: usize) -> Level {
+        let f = &FINALES[k];
+        Level { name: f.name.into(), boss: Some(f), trial: Some(tr(f.name, f.on, f.g, f.drops, Goal::Boss, f.n, false, f.text)), ..Level::stock(f.on) }
     }
     pub fn daily(seed: i64, at: Option<usize>) -> Level {
         let (rich, world, art) = daily_plan(seed, at);
@@ -929,7 +973,7 @@ impl Level {
             (_, true, false) => 0.17,
             _ => 0.215,
         };
-        Level { name, world, coral: 18, points: 130000, frost: if rich && world == 5 { 0.12 } else { 0. }, share, daily: Some(seed), wild: 0, trial: None, mine: false, own: false, layout: Layout::Daily { seed, at } }
+        Level { name, world, coral: 18, points: 130000, frost: if rich && world == 5 { 0.12 } else { 0. }, share, daily: Some(seed), wild: 0, trial: None, boss: None, mine: false, own: false, layout: Layout::Daily { seed, at } }
     }
     /// One stop on an endless run: denser and frostier the further you get.
     pub fn wild(seed: i64, n: i64) -> Level {
@@ -943,6 +987,7 @@ impl Level {
             daily: None,
             wild: n + 1,
             trial: None,
+            boss: None,
             mine: false,
             own: false,
             layout: Layout::Wild { seed, n },

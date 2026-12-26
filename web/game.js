@@ -9,7 +9,7 @@ try { store = { ...store, ...JSON.parse(localStorage.getItem('bloomfall') || '{}
 const keep = () => { try { localStorage.setItem('bloomfall', JSON.stringify(store)); } catch {} };
 const day = (back = 0) => { const d = new Date(); d.setDate(d.getDate() - back); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
 const SLOTS = 6, NAMES = ['First patch', 'Second patch', 'Third patch', 'Fourth patch', 'Fifth patch', 'Sixth patch'], mineLevel = id => Mine.level(store.mine?.[+id.slice(1)], NAMES[+id.slice(1)]);
-const levelOf = id => typeof id === 'string' && id[0] === 'm' ? mineLevel(id) : typeof id === 'string' && id[0] === 't' ? Core.trialLevel(+id.slice(1)) : typeof id === 'string' && id[0] === 'w' ? Core.wildLevel(store.run.seed, +id.slice(1)) : typeof id === 'number' && id < 100 ? LEVELS[id] : Core.dailyLevel(+id);
+const levelOf = id => typeof id === 'string' && id[0] === 'm' ? mineLevel(id) : typeof id === 'string' && id[0] === 't' ? Core.trialLevel(+id.slice(1)) : typeof id === 'string' && id[0] === 'f' ? Core.finaleLevel(+id.slice(1)) : typeof id === 'string' && id[0] === 'w' ? Core.wildLevel(store.run.seed, +id.slice(1)) : typeof id === 'number' && id < 100 ? LEVELS[id] : Core.dailyLevel(+id);
 const open = i => store.all || (i === 0 || !!((store.best[i - 1]?.stars || 0) & 1));
 const bits = m => (m & 1) + (m >> 1 & 1) + (m >> 2 & 1), flowers = () => LEVELS.reduce((n, _, i) => n + bits(store.best[i]?.stars || 0), 0) + Core.TRIALS.reduce((n, _, k) => n + (store.best['t' + k] ? 1 : 0), 0);
 const needs = k => k * 3 + 2; // flowers that open trial k
@@ -91,7 +91,7 @@ function willWake(p) { // plays the real rules a moment ahead: seconds until the
 function staging(real) {
   if (slow > 0) { const u = 2.4 - slow; return { rate: u < .55 ? .07 : Math.min(.5, .07 + (u - .55) * .3), want: 2.05 - Math.max(0, u - .7) * .35, fx: focus.x, fy: focus.y, k: Math.max(0, 1 - u / 1.5) }; }
   if (game.finale) return null;
-  if (game.coralLeft === 1) {
+  if (game.coralLeft === 1 && !game.boss) {
     const p = game.pegs.find(p => p.kind === 'coral' && !p.lit && !p.gone), dist = b => Math.hypot(p.x - b.x, p.y - b.y) - p.h, near = game.balls.find(b => dist(b) < 135);
     if (near) {
       if (foresee == null ? seeN++ % 4 === 0 : true) { const w = willWake(p); if (w != null && foresee == null) { bell = 0; bellAt = clock; } foresee = w; }
@@ -170,6 +170,8 @@ function react(e) {
   if (e.type === 'plip') { Sound.plip(Math.floor(e.x / 54)); puff(e.x, e.y, 9, { dir: -Math.PI / 2, wide: 1.2, sp: 120, g: 300, s: 6, life: .6, col: TINT[8] }); }
   if (e.type === 'ripple') for (let x = 20; x < 400; x += 40) { rings.push({ x, y: e.y, t: -Math.abs(x - 200) / 900, col: '#9ff5ff' }); }
   if (e.type === 'cap') { e.c.at = clock; Sound.boing(); burst(e.x, e.y, 'bonus', 5); puff(e.x, e.y, 10, { sp: 120, drag: 3, star: .4, s: 7, life: .7, col: GLOW.bonus }); }
+  if (e.type === 'boss' || e.type === 'free') { Sound.boing(); Sound.crack(); buzz(18); shake = calm ? 0 : Math.max(shake, 3); text(e.x, e.y - 50, e.left ? `${e.left} to go` : game.level.boss.done, e.left ? 18 : 26, '#ffe27a', 1.3); puff(e.x, e.y, 26, { from: 20, sp: 190, g: 120, drag: 1.6, star: .3, s: 8, life: .9, col: game.level.boss.who != null ? ['#a06a44', '#f0c8a0', '#9bd860'] : ['#4a6ad0', '#fdf8f0', '#ffd23a'] }); cheer = Math.max(cheer, 1); }
+  if (e.type === 'free') { Sound.finale(); cheer = 5; buzz(40); for (const t of [0, -.12, -.24]) rings.push({ x: e.x, y: e.y, t, col: '#ffe0a0', big: 1 }); puff(e.x, e.y, 80, { sp: 320, drag: 2.2, g: 20, star: .7, s: 12, life: 1.6, col: [...GOLD, ...GLOW.coral] }); burst(e.x, e.y, 'coral', store.light ? 20 : 50, 220); }
   if (e.type === 'net') { Sound.boing(); text(e.x, 640, 'Springy moss!', 20, '#c8ff8a', 1.4); burst(e.x, 680, 'power', 12); puff(e.x, 684, 26, { over: 40, dir: -Math.PI / 2, wide: 1.4, sp: 210, g: 160, col: GLOW.power }); buzz(12); }
   if (e.type === 'pad') { Sound.boing(); burst(e.x, 632, 'power', 8); puff(e.x, 632, 12, { dir: -Math.PI / 2, wide: 2, sp: 130, g: 120, col: GLOW.power }); }
   if (e.type === 'clear') { burst(e.p.x, e.p.y, e.p.kind, 5); Sound.pop(0); }
@@ -179,7 +181,7 @@ function react(e) {
     if (!e.chain || game.phase === 'lost') gloom = game.phase === 'lost' ? 9 : 1.8;
     game.cleared.sort((a, b) => a.at - b.at).forEach((p, i, a) => pops.push({ p, i, t: .12 + i * Math.min(.045, 1.1 / a.length) }));
     if (e.chain >= 5 && game.phase === 'aim') text(200, 112, 'Shot ' + fmt(e.shot), 20, '#fff4df', 1.6);
-    if (game.phase === 'won') { game.pegs.filter(p => !p.gone).forEach((p, i) => { p.waveAt = clock + .3 + (H - p.y) / 700 + Math.abs(p.x - 200) / 900; }); doneAt = clock + (game.finale ? 2.6 : 1.8); if (game.finale && !game.level.wild) salute(); game.repeat = !!store.best[levelId]; if (game.trial && !game.finale) { banner = { t: 0, s: 'Nice drop!' }; Sound.finale(); cheer = 4; } record(); }
+    if (game.phase === 'won') { game.pegs.filter(p => !p.gone).forEach((p, i) => { p.waveAt = clock + .3 + (H - p.y) / 700 + Math.abs(p.x - 200) / 900; }); doneAt = clock + (game.finale ? 2.6 : 1.8); if (game.finale && !game.level.wild) salute(); game.repeat = !!store.best[levelId]; if (game.trial && !game.finale) { banner = { t: 0, s: game.level.boss?.done || 'Nice drop!' }; if (!game.boss) Sound.finale(); cheer = 4; } record(); }
     else if (game.phase === 'lost') { doneAt = clock + (game.trial ? 1.3 : 2.3); if (!game.trial) game.pegs.filter(p => p.kind === 'coral' && !p.gone).slice(0, 14).forEach((p, i) => { rings.push({ x: p.x, y: p.y, t: -i * .06, col: '#ffd0a8', big: 1 }); for (let k = 0; k < 3; k++) { text(p.x + 9 + k * 6, p.y - 11 - k * 9, 'z', 13 + k * 3, '#e8f0ff', 1.5); texts[texts.length - 1].t = -i * .05 - k * .28; } }); store.resume = null; (store.fails ??= {})[levelId] = (store.fails[levelId] || 0) + 1; keep(); }
     else { save(); if (game.drops === 1) { if (!headline) hint('Last drop', 2); } else if (!game.trial) teach(); }
   }
@@ -238,7 +240,8 @@ function draw() {
   }
   if (game.pad > 0) label('×' + game.pad, 200, 642, 14, '#fff', 'center');
 
-  if (game.trial && z < 1.05) { const t = game.trial, live = { chain: game.chain, shot: game.shot, caps: game.capHits || 0, hops: game.hops || 0, rides: game.rides || 0, splits: game.splits || 0, banks: game.banks || 0, strings: game.strung?.size || 0, booms: game.booms || 0, air: Math.floor(game.shotT || 0), catch: game.tally.catch }[t.goal]; if (t.goal !== 'clear') label(`${fmt(game.phase === 'fly' || t.goal === 'catch' ? live : Math.min(t.n, game.tally[t.goal]))} of ${fmt(t.n)}`, 314, 58, 15, '#ffe27a', 'center', 700); }
+  if (game.trial && z < 1.05) { const t = game.trial, live = { chain: game.chain, shot: game.shot, caps: game.capHits || 0, hops: game.hops || 0, rides: game.rides || 0, splits: game.splits || 0, banks: game.banks || 0, strings: game.strung?.size || 0, booms: game.booms || 0, air: Math.floor(game.shotT || 0), catch: game.tally.catch, boss: game.tally.boss }[t.goal]; if (t.goal !== 'clear') label(`${fmt(game.phase === 'fly' || t.goal === 'catch' || t.goal === 'boss' ? live : Math.min(t.n, game.tally[t.goal]))} of ${fmt(t.n)}`, 314, 58, 15, '#ffe27a', 'center', 700); }
+  if (game.boss && z < 1.05) bossMarks();
   if (game.finale) POTS.forEach((v, i) => { const x = i * 80 + 40, u = Math.min(1, (clock - (game.potsAt ??= clock)) * 2), y = RIM_Y + (1 - u) * 60; if (gl) { c.globalAlpha = u; label(v / 1000 + 'k', x, 672, 17, '#fff', 'center'); c.globalAlpha = 1; return; } const col = ['#5fa9d6', '#b461e0', '#ff6a4d', '#b461e0', '#5fa9d6'][i];
     c.fillStyle = col; c.beginPath(); c.moveTo(x - 36, y + 8); c.lineTo(x + 36, y + 8); c.lineTo(x + 28, y + 40); c.lineTo(x - 28, y + 40); c.fill(); c.fillStyle = 'rgba(255,255,255,.3)'; c.beginPath(); c.roundRect(x - 39, y, 78, 11, 5); c.fill(); c.fillStyle = col; c.globalAlpha = .6; c.fill(); c.globalAlpha = 1; label(v / 1000 + 'k', x, y + 32, 17, '#fff', 'center'); });
   else if (!gl && !game.trial?.noSnail) { c.save(); c.translate(game.snailX, 677); c.scale((1 + squash * .1) * potWide(), 1 - squash * .14); Art.snail(c, game.t, game.snailV >= 0 ? 1 : -1, squash); c.restore(); }
@@ -276,11 +279,16 @@ function draw() {
   if (banner && banner.t > 0 && !doneShown) { const u = Math.min(1, banner.t * 3); if (calm) label(banner.s, 200, 250, 58, '#fff4df', 'center'); else letters(banner.s, 250, 56, banner.t); }
 }
 let doneShown = false;
+function bossMarks() { // how many hits are done, as beads over the target; the target itself only when there is no 3D
+  const F = game.level.boss, q = game.bossAt, n = F.n, left = n - game.tally.boss; if (!game.bossUp) return;
+  if (!gl) { const lit = game.t - game.boss.at < .2; c.save(); c.translate(q.x, q.y); if (F.who != null) { c.scale(.8, .8); Art.gardener(c, F.who, clock); c.scale(1.25, 1.25); c.lineWidth = 3; c.strokeStyle = lit ? '#ffd0a0' : '#7a4a30'; for (const w of [25, 14, 4]) { Art.el(c, 0, 0, w, 25); c.stroke(); } Art.el(c, 0, 0, 25, 9); c.stroke(); } else { c.fillStyle = lit ? '#8aa8ff' : '#2a3870'; Art.el(c, -17, 0, 13, 6, .5); c.fill(); Art.el(c, 17, 0, 13, 6, -.5); c.fill(); Art.el(c, 0, 0, 14, 20); c.fill(); c.fillStyle = '#fdf8f0'; Art.el(c, 0, 6, 9, 9); c.fill(); for (const s of [-5, 5]) { c.fillStyle = '#fff'; Art.el(c, s, -8, 4, 4); c.fill(); c.fillStyle = '#1a1030'; Art.el(c, s, -8, 2, 2); c.fill(); } c.fillStyle = '#ffb02e'; Art.el(c, 0, -2, 3, 5); c.fill(); } c.restore(); }
+  const y = Math.max(128, q.y - 45); for (let i = 0; i < n; i++) { const x = q.x + (i - (n - 1) / 2) * 11; c.fillStyle = 'rgba(20,8,40,.75)'; Art.el(c, x, y, 5, 5); c.fill(); c.fillStyle = i < left ? '#ff8a5a' : '#fff4df44'; Art.el(c, x, y, 3.4, 3.4); c.fill(); }
+}
 const potWide = () => game.potHalf / Core.POT_HALF; // the wide pot gift
 
 // ---------- 3D ----------
 let idle = 0, grown = [];
-const hourOf = id => typeof id === 'number' ? id % 3 : (+id.slice(1)) % 3; // morning, golden hour, evening
+const hourOf = id => id[0] === 'f' ? 2 : typeof id === 'number' ? id % 3 : (+id.slice(1)) % 3; // morning, golden hour, evening
 
 function render3d() {
   const b = hc.getBoundingClientRect();
@@ -372,6 +380,13 @@ function plan(i, off, l = LEVELS[i], key = i + (off ? 'x' : '')) {
   for (const p of g.pegs) dot(p, off ? 'rgba(255,244,223,.42)' : p.kind === 'coral' ? '#f4502f' : p.kind === 'power' ? '#5fae1c' : p.kind === 'bonus' ? '#a24be0' : '#3f93dc', 0);
   return maps[key] = e;
 }
+const JINX = '<path d="M3 13c2-6 5-7 9-5l4 7-6 2z" fill="#2f4594"/><path d="M21 13c-2-6-5-7-9-5l-4 7 6 2z" fill="#2f4594"/><ellipse cx="12" cy="13" rx="5.5" ry="7" fill="#26336e"/><ellipse cx="12" cy="16" rx="3.8" ry="3.8" fill="#fdf8f0"/><circle cx="12" cy="7" r="5" fill="#26336e"/><circle cx="10" cy="6.5" r="1.7" fill="#fff"/><circle cx="14" cy="6.5" r="1.7" fill="#fff"/><circle cx="10.2" cy="6.7" r=".8" fill="#1a1030"/><circle cx="13.8" cy="6.7" r=".8" fill="#1a1030"/><path d="M10.800 8.500h2.400L12 11.500z" fill="#ffb02e"/><circle cx="12" cy="20.5" r="1.8" fill="none" stroke="#ffc020" stroke-width="1.2"/><path d="M12 22v2" stroke="#ffc020" stroke-width="1.2"/>';
+const finaleOpen = w => store.all || !!((store.best[w * 3 + 2]?.stars || 0) & 1) || !!store.best['f' + w];
+function finaleCard(w) { const f = Core.FINALES[w], ok = finaleOpen(w), done = !!store.best['f' + w]; return `<button class="fin" data-f="${w}" ${ok ? '' : 'disabled'}>${f.who != null ? '<canvas></canvas>' : `<svg viewBox="0 0 24 24" aria-hidden="true">${JINX}</svg>`}<span>${f.name}<small>${ok ? Core.finaleLevel(w).trial.text : `The finale. Clear ${LEVELS[w * 3 + 2].name} to open it.`}</small></span>${star(done)}</button>`; }
+function finaleResult() {
+  const w = +levelId.slice(1), won = game.phase === 'won', f = Core.FINALES[w], next = w < 10; if (!won) Sound.chime(false);
+  dialog(`${CROWN}<h2>${won ? f.done : 'Not this time'}</h2><p class="big">${won ? fmt(game.score) : `${game.tally.boss} of ${f.n} hits`}</p><p>${won ? (f.who != null ? `${Art.GARDENERS[f.who].name} is back with the others.` : w === 10 ? 'Jinx has given everything back, and all eleven gardens are safe.' : 'Jinx dropped the key and flew off. This garden is safe.') : f.who != null ? 'The brambles have grown back. Aim straight for the cage.' : 'Watch which way Jinx turns, and drop a little ahead.'}</p><div class="row${next && won ? ' three' : ''}"><button id="d-menu">Gardens</button>${won && next ? '<button id="d-re">Again</button><button id="d-go" class="go">Next garden</button>' : `<button id="d-go" class="go">${won ? 'Again' : 'Try again'}</button>`}</div>`, { 'd-menu': menu, 'd-go': () => intro(won && next ? w * 3 + 3 : levelId), ...(won && next ? { 'd-re': () => intro(levelId) } : {}) }); crown(won ? 'glad' : 'low');
+}
 function menu() {
   if (screen === 'game') wipe();
   screen = 'menu'; stopEdit(); paused = true; game = null; fast = aiming = false; shake = 0; $('menu').hidden = false; $('pause').hidden = true; $('veil').hidden = true; hint('');
@@ -379,7 +394,8 @@ function menu() {
   $('play').textContent = store.resume ? 'Continue' : 'Play'; $('play').onclick = () => { Sound.init(); if (store.resume) { if (resume(store.resume)) return; } intro(next); };
   const d = day(), bd = store.best[d]; const sk = store.streak && store.streak.last >= day(1) ? store.streak.n : 0; $('daily').textContent = sk > 1 ? `Today, day ${bd ? sk : sk + 1}` : bd ? 'Today ✓' : 'Today';
   $('wild').onclick = () => { Sound.init(); wildIntro(); }; $('daily').onclick = () => { Sound.init(); intro(day()); };
-  $('worlds').innerHTML = Art.WORLDS.map((w, n) => `<section class="world pic" style="background-color:${w.mid};background-image:linear-gradient(180deg,${w.mid}b8,${w.mid}30 48%,${w.mid}90),url(img/g${n}.jpg)"><div class="who"><canvas></canvas><div><h2>${w.name}</h2><p>${Art.GARDENERS[n].name} ${Art.GARDENERS[n].text}</p></div></div><div class="lv">${[0, 1, 2].map(j => { const i = n * 3 + j, b = store.best[i]; return `<button data-i="${i}" ${open(i) ? '' : 'disabled'}><canvas class="map" aria-hidden="true"></canvas><span>${LEVELS[i].name}<small>${b ? fmt(b.score) : open(i) ? 'Ready' : 'Locked'}</small></span>${starRow(b?.stars || 0)}</button>`; }).join('')}</div></section>`).join('');
+  $('worlds').innerHTML = Art.WORLDS.map((w, n) => `<section class="world pic" style="background-color:${w.mid};background-image:linear-gradient(180deg,${w.mid}b8,${w.mid}30 48%,${w.mid}90),url(img/g${n}.jpg)"><div class="who"><canvas></canvas><div><h2>${w.name}</h2><p>${Art.GARDENERS[n].name} ${Art.GARDENERS[n].text}</p></div></div><div class="lv">${[0, 1, 2].map(j => { const i = n * 3 + j, b = store.best[i]; return `<button data-i="${i}" ${open(i) ? '' : 'disabled'}><canvas class="map" aria-hidden="true"></canvas><span>${LEVELS[i].name}<small>${b ? fmt(b.score) : open(i) ? 'Ready' : 'Locked'}</small></span>${starRow(b?.stars || 0)}</button>`; }).join('')}</div>${finaleCard(n)}</section>`).join('');
+  document.querySelectorAll('[data-f]').forEach(q => { const f = Core.FINALES[+q.dataset.f], e = q.querySelector('canvas'); if (e) portrait(e, f.who); q.onclick = () => { Sound.init(); intro('f' + q.dataset.f); }; });
   const n = flowers(), total = LEVELS.length * 3 + Core.TRIALS.length; $('tag').textContent = n ? `${n} of ${total} flowers grown` : 'Drop the dew. Wake every coral bud.';
   grown = []; LEVELS.forEach((l, i) => { for (let b = 0; b < 3; b++) if ((store.best[i]?.stars || 0) >> b & 1) grown.push([i * 3 + b + (i > 29 ? 22 : i > 26 ? 18 : i > 14 ? 12 : 0), (l.world + b) % 4]); }); Core.TRIALS.forEach((_, k) => { if (store.best['t' + k]) grown.push([k > 21 ? 99 + k : k < 12 ? 45 + k : k < 18 ? 81 + k : 90 + k, 1]); });
   $('t-note').textContent = `Familiar gardens, stranger rules. Flowers open them, and you have ${n}.`;
@@ -494,13 +510,14 @@ const ADVICE = ['Aim at the lowest coral buds first. The drop clears others on i
 const CROWN = '<canvas class="crown" aria-hidden="true"></canvas>'; // the gardener looks over the top of the card
 function crown(mood) { const q = $('dlg').querySelector('.crown'); if (!q) return; $('dlg').classList.add('tall'); q.classList.add(mood); portrait(q, game.gardener, mood); idle = 0; if (gl) render3d(); /* the portrait used the main canvas, so repaint it at once */ }
 function result() {
+  if (game.boss) return finaleResult();
   if (game.trial) return trialResult();
   if (game.level.wild) return wildResult();
   const l = game.level, daily = !!l.daily || !!l.mine;
   if (game.phase === 'won') {
-    const s = game.stars, last = levelId === LEVELS.length - 1;
-    dialog(`${CROWN}<h2>${game.full ? 'Every last bud!' : last ? 'The whole garden is awake' : 'Full bloom!'}</h2><p class="big">${fmt(game.score)}</p><p>${game.record ? 'Your new best. ' : ''}${game.dropsLeft} ${game.dropsLeft === 1 ? 'drop' : 'drops'} left${game.full ? ', plus 50,000 for a clean sweep' : ''}</p>${opened()}<ul><li>${star(s & 1)}All coral buds bloomed</li><li>${star(s & 2)}3 drops to spare</li><li>${star(s & 4)}Score ${fmt(l.points)}</li></ul><div class="row"><button id="d-menu">Gardens</button><button id="d-re">Again</button>${daily || last ? '' : '<button id="d-go" class="go">Next garden</button>'}</div>`,
-      { 'd-menu': menu, 'd-re': () => intro(levelId), ...(daily || last ? {} : { 'd-go': () => intro(levelId + 1) }) });
+    const s = game.stars, last = levelId === LEVELS.length - 1, fin = !daily && levelId % 3 === 2; // the third level leads to the finale
+    dialog(`${CROWN}<h2>${game.full ? 'Every last bud!' : last ? 'The whole garden is awake' : 'Full bloom!'}</h2><p class="big">${fmt(game.score)}</p><p>${game.record ? 'Your new best. ' : ''}${game.dropsLeft} ${game.dropsLeft === 1 ? 'drop' : 'drops'} left${game.full ? ', plus 50,000 for a clean sweep' : ''}</p>${opened()}<ul><li>${star(s & 1)}All coral buds bloomed</li><li>${star(s & 2)}3 drops to spare</li><li>${star(s & 4)}Score ${fmt(l.points)}</li></ul><div class="row"><button id="d-menu">Gardens</button><button id="d-re">Again</button>${daily ? '' : `<button id="d-go" class="go">${fin ? 'To the finale' : 'Next garden'}</button>`}</div>`,
+      { 'd-menu': menu, 'd-re': () => intro(levelId), ...(daily ? {} : { 'd-go': () => intro(fin ? 'f' + (levelId - 2) / 3 : levelId + 1) }) });
     crown('glad'); $('dlg').classList.add('win'); countUp($('dlg').querySelector('.big'), game.score); if (!calm) [1, 2, 4].forEach((b, i) => s & b && setTimeout(() => doneShown && Sound.pop(i * 2 + 1), 520 + i * 260));
   } else {
     const n = game.coralLeft; Sound.chime(false);

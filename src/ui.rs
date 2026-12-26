@@ -45,7 +45,7 @@ pub enum Side { Left, Middle }
 
 /// Pictures drawn by `tools/icons.js`, in this order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Icon { Flower, NoFlower, Tool(usize), Pointer, Drop(usize), Dew, Bud, /** in the order of `GIFTS`, without the last */ Gift(usize) }
+pub enum Icon { Flower, NoFlower, Tool(usize), Pointer, Drop(usize), Dew, Bud, /** in the order of `GIFTS`, without the last */ Gift(usize), Jinx }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Pic { Icons, View(usize), Face(usize, crate::stage::Face), Scene }
 
@@ -208,7 +208,7 @@ impl Ui {
     }
     pub fn icon(&mut self, i: Icon, r: Rect, tint: Ink) { self.icon_grey(i, r, tint, 0.); }
     pub fn icon_grey(&mut self, i: Icon, r: Rect, tint: Ink, grey: f32) {
-        let n = match i { Icon::Flower => 0, Icon::NoFlower => 1, Icon::Tool(k) => 2 + k, Icon::Pointer => 11, Icon::Drop(k) => 12 + k, Icon::Dew => 21, Icon::Bud => 22, Icon::Gift(k) => 23 + k };
+        let n = match i { Icon::Flower => 0, Icon::NoFlower => 1, Icon::Tool(k) => 2 + k, Icon::Pointer => 11, Icon::Drop(k) => 12 + k, Icon::Dew => 21, Icon::Bud => 22, Icon::Gift(k) => 23 + k, Icon::Jinx => 31 };
         let (u, v) = (((n % 8) * 128 + 8) as f32 / 1024., ((n / 8) * 128 + 8) as f32 / 512.);
         self.image(Pic::Icons, r, [u, v, u + 112. / 1024., v + 112. / 512.], 0., tint, grey);
     }

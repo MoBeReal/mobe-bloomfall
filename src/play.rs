@@ -182,7 +182,7 @@ impl App {
         let g = self.g();
         if g.finale { return None; }
         let sleeping = |p: &crate::game::Peg| p.kind == PegKind::Coral && !p.lit && !p.gone;
-        if g.coral_left() == 1 { if let Some(i) = g.pegs.iter().position(sleeping) {
+        if g.coral_left() == 1 && g.boss.is_none() { if let Some(i) = g.pegs.iter().position(sleeping) {
             let p = g.pegs[i];
             let dist = |b: &Ball| (p.p.x - b.x).hypot(p.p.y - b.y) - p.h;
             let near = g.balls.iter().find(|b| dist(b) < 135.).copied();
@@ -324,6 +324,16 @@ impl App {
             Event::Ripple { y } => for i in 0..10 { let x = 20. + i as f64 * 40.; self.fx.ring(x, y, -(x - 200.).abs() / 900., 0x9ff5ff, false); },
             Event::Bounce { x, y, c } => { self.marks.cap[c] = clock; self.sound.boing(); self.fx.burst(x, y, PegKind::Bonus, 5, 90.); self.fx.puff(x, y, 10., Puff { sp: 120., drag: 3., star: 0.4, s: 7., life: 0.7, col: &tone(PegKind::Bonus).glow, ..p }); }
             Event::Net { x } => { self.sound.boing(); self.fx.text(x, 640., "Springy moss!", 20., 0xc8ff8a, 1.4); self.fx.burst(x, 680., PegKind::Power, 12, 90.); self.fx.puff(x, 684., 26., Puff { over: 40., dir: UP, wide: 1.4, sp: 210., g: 160., col: &tone(PegKind::Power).glow, ..p }); }
+            Event::Boss { x, y, .. } | Event::Free { x, y } => {
+                let f = g!().level.boss.expect("a finale is on"); let left = f.n - g!().tally.boss;
+                self.sound.boing(); self.sound.crack(); self.fx.jolt(3.); self.cheer = self.cheer.max(1.);
+                self.fx.text(x, y - 50., &if left > 0 { format!("{left} to go") } else { f.done.into() }, if left > 0 { 18. } else { 26. }, 0xffe27a, 1.3);
+                self.fx.puff(x, y, 26., Puff { from: 20., sp: 190., g: 120., drag: 1.6, star: 0.3, s: 8., life: 0.9, col: if f.who.is_some() { &[0xa06a44, 0xf0c8a0, 0x9bd860] } else { &[0x4a6ad0, 0xfdf8f0, 0xffd23a] }, ..p });
+                if left == 0 {
+                    self.sound.finale(); self.cheer = 5.; for t in [0., -0.12, -0.24] { self.fx.ring(x, y, t, 0xffe0a0, true); }
+                    self.fx.puff(x, y, 80., Puff { sp: 320., drag: 2.2, g: 20., star: 0.7, s: 12., life: 1.6, col: &[GOLD, tone(PegKind::Coral).glow].concat(), ..p }); self.fx.burst(x, y, PegKind::Coral, if light { 20 } else { 50 }, 220.);
+                }
+            }
             Event::Pad { x } => { self.sound.boing(); self.fx.burst(x, 632., PegKind::Power, 8, 90.); self.fx.puff(x, 632., 12., Puff { dir: UP, wide: 2., sp: 130., g: 120., col: &tone(PegKind::Power).glow, ..p }); }
             Event::Clear { p: i } => { let q = g!().pegs[i]; self.fx.burst(q.p.x, q.p.y, q.kind, 5, 90.); self.sound.pop(0); }
             Event::Finale { p: i } => {
@@ -344,11 +354,11 @@ impl App {
                     Phase::Won => {
                         let g = self.game.as_ref().unwrap();
                         for (i, q) in g.pegs.iter().enumerate() { if !q.gone { self.marks.wave[i] = clock + 0.3 + (H - q.p.y) / 700. + (q.p.x - 200.).abs() / 900.; } }
-                        let (finale, trial, wild) = (g.finale, g.trial.is_some(), g.level.wild > 0);
+                        let (finale, trial, wild, boss) = (g.finale, g.trial.is_some(), g.level.wild > 0, g.level.boss);
                         self.done_at = clock + if finale { 2.6 } else { 1.8 };
                         if finale && !wild { self.salute(); }
                         self.repeat = self.store.best(self.id).is_some();
-                        if trial && !finale { self.banner = Some((0., "Nice drop!")); self.sound.finale(); self.cheer = 4.; }
+                        if trial && !finale { self.banner = Some((0., boss.map_or("Nice drop!", |f| f.done))); if boss.is_none() { self.sound.finale(); } self.cheer = 4.; }
                         self.note_win();
                     }
                     Phase::Lost => {
@@ -657,8 +667,12 @@ impl App {
         }
         if g.pad > 0 { self.ui.label(&format!("×{}", g.pad), 200., 642., 14., Weight::Heavy, WHITE, Side::Middle); }
         if let Some(t) = g.trial.filter(|t| z < 1.05 && t.goal != Goal::Clear) {
-            let n = if phase == Phase::Fly || t.goal == Goal::Catch { g.live().get(t.goal) } else { g.tally.get(t.goal).min(t.n) };
+            let n = if phase == Phase::Fly || matches!(t.goal, Goal::Catch | Goal::Boss) { g.live().get(t.goal) } else { g.tally.get(t.goal).min(t.n) };
             self.ui.label(&format!("{} of {}", fmt(n as f64), fmt(t.n as f64)), 314., 58., 15., Weight::Bold, rgb(0xffe27a), Side::Middle);
+        }
+        if let Some(f) = g.level.boss.filter(|_| g.boss_up() && z < 1.05) { // the hits still needed, as beads over the target
+            let ((x, y), left) = (g.boss_at(), f.n - g.tally.boss);
+            for i in 0..f.n { let (x, y) = (x as f32 + (i as f32 - (f.n - 1) as f32 / 2.) * 11., (y as f32 - 45.).max(128.)); self.ui.oval(x, y, 5., 5., 0., rgba(0x140828, 0.75)); self.ui.oval(x, y, 3.4, 3.4, 0., if i < left { rgb(0xff8a5a) } else { rgba(0xfff4df, 0.27) }); }
         }
         if g.finale { let u = ((clock - self.marks.pots.unwrap_or(clock)) * 2.).min(1.) as f32; for (i, v) in POTS.iter().enumerate() { self.ui.alpha = u; self.ui.label(&format!("{}k", v / 1000), i as f32 * 80. + 40., 672., 17., Weight::Heavy, WHITE, Side::Middle); } self.ui.alpha = 1.; }
         // everything but the drop or the bud falls into shade
