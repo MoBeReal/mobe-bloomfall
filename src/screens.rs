@@ -8,6 +8,7 @@ use crate::play::{count, fmt, App, Key, Screen, Wish};
 use crate::save::{day, needs, Id, Record, Resume, Run, SLOTS, SLOT_NAMES};
 use crate::stage::{Face, Stage};
 use crate::ui::{rect, rgb, rgba, Icon, Ink, Pic, Rect, Side, Ui, Weight, CORAL, CREAM, GOLD, INK, WHITE};
+use crate::update::{self, State, HERE, VERSION};
 use std::collections::HashMap;
 use Weight::*;
 
@@ -16,17 +17,17 @@ const BEIGE: Ink = rgb(0xecd9bd);
 const DIM: Ink = rgba(0xfff4df, 0.16);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { Menu, Close, Start, Intro(Id), Resume, Edit(usize), Share(usize), ToRemove(usize), Remove(usize), NewRun, CarryOn, Plant(usize), Paste, Copy, Sound, Music, Restart, Pause }
+pub enum Act { Menu, Close, Start, Intro(Id), Resume, Edit(usize), Share(usize), ToRemove(usize), Remove(usize), NewRun, CarryOn, Plant(usize), Paste, Copy, Sound, Music, Restart, Pause, Update, Page }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Part {
     Title(String), Text(String), /** heavier */ Bold(String), /** a small piece of advice under a line */ Advice(String),
     Big(String, f32), /** counts up to the score */ Score(f64), Goals([(bool, String); 3]), /** a gardener's face next to some words */ Who(usize, String),
-    /** the gardeners to choose from */ Pick, /** what the chosen one does */ Power, /** buttons; the last one on a card is the main one */ Row(Vec<(Act, String)>), Code, Say, Toggles,
+    /** the gardeners to choose from */ Pick, /** what the chosen one does */ Power, /** buttons; the last one on a card is the main one */ Row(Vec<(Act, String)>), Code, Say, Toggles, /** how much of a new version is here */ Bar,
 }
 /// A card. `main` says whether its last button is the big one.
-pub struct Dialog { parts: Vec<Part>, main: bool, crown: Option<Face>, win: bool, age: f64, popped: usize, /** the gardener chosen, and for which garden */ pick: (usize, Option<Id>), pub code: String, say: String, typing: bool, read_only: bool }
+pub struct Dialog { parts: Vec<Part>, main: bool, crown: Option<Face>, win: bool, age: f64, popped: usize, /** the gardener chosen, and for which garden */ pick: (usize, Option<Id>), pub code: String, say: String, typing: bool, read_only: bool, /** a card about a new version, and which step of it */ news: Option<u8> }
 impl Dialog {
-    pub fn new(parts: Vec<Part>) -> Dialog { Dialog { parts, main: true, crown: None, win: false, age: 0., popped: 0, pick: (0, None), code: String::new(), say: String::new(), typing: false, read_only: false } }
+    pub fn new(parts: Vec<Part>) -> Dialog { Dialog { parts, main: true, crown: None, win: false, age: 0., popped: 0, pick: (0, None), code: String::new(), say: String::new(), typing: false, read_only: false, news: None } }
     fn crowned(mut self, f: Face) -> Dialog { self.crown = Some(f); self }
 }
 fn row(b: &[(Act, &str)]) -> Part { Part::Row(b.iter().map(|q| (q.0, q.1.to_string())).collect()) }
@@ -166,6 +167,7 @@ impl App {
             if hit { match i { 0 => act = Some(Act::Resume), 1 => act = Some(Act::Intro(Id::Day(today))), 2 => act = Some(Act::NewRun), 3 => goto = Some(self.menu.trials_at), _ => goto = Some(self.menu.mine_at) } }
             x += widths[i] + 12.;
         }
+        self.ui.shaded(VERSION, 12., y0 + top - 9., 13., Medium, CREAM.fade(0.8), Side::Left);
         // ---- the gardens
         let mut y = y0 + top;
         let cw = (wide - 24.) / 3.;
@@ -312,24 +314,29 @@ impl App {
         }
         y += h;
         // ---- settings
-        let set = [format!("Sound {}", on(self.store.sfx)), format!("Music {}", on(self.store.music)), format!("Graphics {}", if self.store.light { "light" } else { "full" }), format!("Full screen {}", on(self.store.full)), format!("Coral rings {}", on(self.store.marks)), if self.store.all { "All levels open".into() } else { "Levels open in order".into() }, "Quit".to_string()];
+        let set = [format!("Sound {}", on(self.store.sfx)), format!("Music {}", on(self.store.music)), format!("Graphics {}", if self.store.light { "light" } else { "full" }), format!("Full screen {}", on(self.store.full)), format!("Coral rings {}", on(self.store.marks)), if self.store.all { "All levels open".into() } else { "Levels open in order".into() },
+            match self.update.state() { State::Unknown => "Check for updates".into(), State::Checking => "Checking for updates".into(), State::Silent => "No answer, check again".into(), State::Newest => "Up to date".into(), State::New(r) | State::Fetching(r, _) | State::Fetched(r, _) | State::Failed(r, _) => format!("Update to {}", r.version) }, "Quit".to_string()];
         let widths: Vec<f32> = set.iter().map(|s| self.ui.width(s, 17., Bold) + 40.).collect();
         let mut rows: Vec<(f32, Vec<usize>)> = vec![(-12., vec![])];
-        for (i, w) in widths.iter().enumerate().filter(|(i, _)| !self.touch || ![3, 6].contains(i)) { if rows.last().unwrap().0 + w + 12. > vw - 32. { rows.push((-12., vec![])); } let l = rows.last_mut().unwrap(); l.0 += w + 12.; l.1.push(i); }
-        let h = 26. + rows.len() as f32 * 60. - 12. + 40. + self.menu.pad[1];
+        for (i, w) in widths.iter().enumerate().filter(|(i, _)| match i { 3 | 7 => !self.touch, 6 => HERE, _ => true }) { if rows.last().unwrap().0 + w + 12. > vw - 32. { rows.push((-12., vec![])); } let l = rows.last_mut().unwrap(); l.0 += w + 12.; l.1.push(i); }
+        let h = 26. + rows.len() as f32 * 60. - 12. + 66. + self.menu.pad[1];
         self.ui.fill(rect(0., y, vw, h.max(vh - y)), 0., rgb(0x1b1a47));
         let mut pressed = None;
         for (k, (w, items)) in rows.iter().enumerate() {
             let mut x = vw / 2. - w / 2.;
-            for i in items { if self.ui.button(rect(x, y + 26. + k as f32 * 60., widths[*i], 48.), &set[*i], 17., Bold, DIM, CREAM, true) { pressed = Some(*i); } x += widths[*i] + 12.; }
+            for i in items { let fresh = *i == 6 && matches!(self.update.state(), State::New(_)); if self.ui.button(rect(x, y + 26. + k as f32 * 60., widths[*i], 48.), &set[*i], 17., Bold, if fresh { GOLD } else { DIM }, if fresh { INK } else { CREAM }, true) { pressed = Some(*i); } x += widths[*i] + 12.; }
         }
+        let a = self.ui.stand(14., 18.);
+        self.ui.text(&format!("Bloomfall {VERSION}"), vw / 2., y + 26. + rows.len() as f32 * 60. + 2. + a, 14., Medium, CREAM.fade(0.6), Side::Middle);
         y += h;
         self.menu.tall = y - y0;
         match pressed {
             Some(0) => self.flip(false), Some(1) => self.flip(true),
             Some(2) => { self.store.light = !self.store.light; self.store.pace = 0; self.store.keep(); self.new_detail = true; }
             Some(3) => wish = Some(Wish::FullScreen), Some(4) => { self.store.marks = !self.store.marks; self.store.keep(); }
-            Some(5) => { self.store.all = !self.store.all; self.store.keep(); } Some(_) => wish = Some(Wish::Quit), None => {}
+            Some(5) => { self.store.all = !self.store.all; self.store.keep(); }
+            Some(6) => if matches!(self.update.state(), State::New(_)) { self.tell_news(); } else { self.asked = true; self.update.look(true); },
+            Some(_) => wish = Some(Wish::Quit), None => {}
         }
         self.wishes.extend(wish);
         // ---- a slim scroll bar, and following the keyboard
@@ -515,7 +522,9 @@ impl App {
     pub(crate) fn act(&mut self, a: Act) {
         match a {
             Act::Menu => self.open_menu(),
-            Act::Close => self.dialog = None,
+            Act::Close => { if self.dialog.as_ref().is_some_and(|d| d.news.is_some()) { self.update.stop(); } self.dialog = None; }
+            Act::Update => if let Some(to) = update::place() { self.update.fetch(to); },
+            Act::Page => self.wishes.push(Wish::Page(update::PAGE)),
             Act::Start => self.begin(),
             Act::Intro(id) => self.intro(id),
             Act::Resume => { if let Some(r) = self.store.resume.clone() { if self.resume(r) { return; } } let n = self.next_level(); self.intro(Id::Stock(n)); }
@@ -534,6 +543,33 @@ impl App {
             Act::Plant(s) => {
                 let Some(d) = self.dialog.as_mut().filter(|d| d.typing) else { return self.code(s, true) };
                 match Plot::decode(&d.code).filter(|p| p.buds() >= LEAST && p.sound()) { Some(p) => { self.store.mine[s] = p.encode(); self.store.keep(); self.intro(Id::Mine(s)); } None => d.say = "That is not a garden code. Check that all of it was copied.".into() }
+            }
+        }
+    }
+    /// The card about a new version, for the step the update has reached.
+    fn tell_news(&mut self) {
+        let mb = |r: &update::Release| (r.size as f64 / 1e6).ceil();
+        let phone = cfg!(target_os = "android");
+        let (step, parts) = match self.update.state() {
+            State::New(r) => (0, vec![Part::Title(format!("Bloomfall {} is here", r.version)), Part::Text(format!("You have {VERSION}. The download is {} MB. {} Your progress stays.", mb(&r), if phone { "Android then asks you to confirm and closes the game. Open it again afterwards." } else { "The game then closes and starts again by itself." })), row(&[(Act::Close, "Later"), (Act::Update, "Update")])]),
+            State::Fetching(r, _) => (1, vec![Part::Title(format!("Getting {}", r.version)), Part::Bar, row(&[(Act::Close, "Cancel")])]),
+            State::Failed(_, why) => (2, vec![Part::Title("The update didn't work".into()), Part::Text(format!("{why} You can keep playing this version.")), row(&[(Act::Close, "Later"), (Act::Page, "Download page")]), row(&[(Act::Update, "Try again")])]),
+            _ => return,
+        };
+        let mut d = Dialog::new(parts);
+        d.main = step != 1; d.news = Some(step);
+        if let Some(q) = &self.dialog { d.age = q.age; }
+        self.open(d);
+    }
+    /// Follows the update on the title page: tells about each new version once, and keeps its card in step.
+    pub(crate) fn news(&mut self) {
+        let state = self.update.state();
+        let step = match &state { State::New(_) => 0, State::Fetching(..) => 1, State::Failed(..) => 2, State::Fetched(_, p) => { self.wishes.push(Wish::Install(p.clone())); self.update.stop(); return; } _ => return };
+        match &self.dialog {
+            Some(d) => if d.news.is_some_and(|n| n != step) { self.tell_news(); },
+            None => if let State::New(r) = state {
+                let k = format!("update {}", r.version);
+                if std::mem::take(&mut self.asked) || self.menu.age > 0.6 && !self.store.tips.contains_key(&k) { self.store.tips.insert(k, 1); self.store.keep(); self.tell_news(); }
             }
         }
     }
@@ -669,6 +705,11 @@ impl App {
                     ui.within(r.inset(4.), |ui| for (i, t) in rows.iter().skip(if d.typing { skip } else { 0 }).enumerate() { let y = r.y + 10. + i as f32 * 19. + ui.stand(14., 19.); ui.text(t, r.x + 12., y, 14., Medium, INK, Side::Left); });
                 }
                 168.
+            }
+            Part::Bar => {
+                let u = if let State::Fetching(_, u) = self.update.state() { u } else { 1. };
+                if let Some((x, y)) = at { ui.fill(rect(x, y + 20., w, 14.), 7., rgba(0x2a1c33, 0.16)); ui.fill(rect(x, y + 20., (w * u).max(14.), 14.), 7., CORAL); ui.text(&format!("{:.0}%", u * 100.), x + w / 2., y + 40. + ui.stand(17., 23.8), 17., Bold, INK, Side::Middle); }
+                66.
             }
             Part::Say => block(ui, &d.say, 17., 23.8, 6., Bold, false),
         };

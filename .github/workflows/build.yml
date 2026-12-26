@@ -56,6 +56,23 @@ jobs:
           path: Bloomfall-*-windows-x64.exe
           retention-days: 30
 
+  # Whether the game can still ask GitHub for a newer version and download it: with Windows' own
+  # encryption, and with the one the Android app brings. Not needed for a release, since GitHub may refuse too many questions.
+  updates:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev
+      - run: cargo test --lib --locked github_answers -- --ignored
+
   android:
     runs-on: ubuntu-24.04 # has the Android SDK, the NDK and Java
     steps:

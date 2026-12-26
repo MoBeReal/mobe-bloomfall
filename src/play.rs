@@ -8,6 +8,7 @@ use crate::save::{day, Best, Id, Resume, Store, Streak};
 use crate::screens::{Dialog, Menu};
 use crate::sound::Sound;
 use crate::stage::{Face, Hit, Marks, Power, Stage, View};
+use crate::update::Update;
 use crate::ui::{rect, rgb, rgba, Icon, Input, Pic, Place, Rect, Side, Ui, Weight, CREAM, WHITE};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -19,7 +20,7 @@ pub enum Key { Drop, Pause, Undo, Copy, Paste, Letter(char), Erase, Left, Right 
 pub struct Keys { pub hit: Vec<Key>, pub left: bool, pub right: bool, pub fine: bool }
 /// What the window should do.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Wish { FullScreen, Quit, /** put this on the clipboard */ Copy(String), /** hand the clipboard to `App::pasted` */ Paste }
+pub enum Wish { FullScreen, Quit, /** put this on the clipboard */ Copy(String), /** hand the clipboard to `App::pasted` */ Paste, /** put this downloaded version in place */ Install(std::path::PathBuf), /** open a web page */ Page(&'static str) }
 
 struct Rocket { t: f64, x: f64, y: f64, i: usize, pts: f64, col: Vec<u32> }
 struct Headline { s: String, t: f64, life: f64, y: f64, size: f64 }
@@ -28,9 +29,9 @@ struct Shot { rate: f64, want: f64, fx: f64, fy: f64, k: f64, at: Option<(f64, f
 struct Hold { k: f64, x: f64, y: f64 }
 
 pub struct App {
-    pub store: Store, pub sound: Sound, pub ui: Ui, pub wishes: Vec<Wish>, pub calm: bool,
+    pub store: Store, pub sound: Sound, pub ui: Ui, pub wishes: Vec<Wish>, pub calm: bool, pub update: Update,
     /** played with a finger, on a phone or tablet */ pub touch: bool, /** screen dots per unit of a page, on a touch screen */ density: f32, /** what cameras and rounded corners cover at the top and the bottom, in dots */ pub(crate) safe: [f32; 2],
-    pub screen: Screen, pub paused: bool, pub game: Option<Game>, pub id: Id, pub(crate) dialog: Option<Dialog>, pub(crate) menu: Menu, pub(crate) editing: Option<Editing>,
+    pub screen: Screen, pub paused: bool, pub game: Option<Game>, pub id: Id, pub(crate) dialog: Option<Dialog>, /** the player asked for a newer version */ pub(crate) asked: bool, pub(crate) menu: Menu, pub(crate) editing: Option<Editing>,
     pub(crate) fx: Effects, pub clock: f64, pub(crate) cam: [f64; 3], pub angle: f64, pub(crate) shown: f64,
     pub(crate) world: usize, /** the picture's part of the window */ pub(crate) area: Rect, /** size of menus, in pixels per unit */ pub(crate) u: f32, scene: Option<(wgpu::TextureView, [u32; 4])>, resting: u32,
     marks: Marks, pops: Vec<(usize, usize, f64)>, kick: f64, pub(crate) cheer: f64, slow: f64, focus: (f64, f64), banner: Option<(f64, &'static str)>, done_at: f64, pub done_shown: bool, squash: f64, gloom: f64, snub: f64, powered: Option<Power>, hit: Option<Hit>,
@@ -57,7 +58,7 @@ impl App {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis() as i64);
         sound.on(store.sfx, store.music);
         let mut fx = Effects::new(seed); fx.calm = calm;
-        let mut a = App { store, sound, ui, wishes: vec![], calm, touch: false, density: 1., safe: [0.; 2], screen: Screen::Menu, paused: true, game: None, id: Id::Stock(0), dialog: None, menu: Menu::default(), editing: None, fx, clock: 0., cam: [200., 350., 1.], angle: 0., shown: 0., world: 0, area: rect(0., 0., 1., 1.), u: 1., scene: None, resting: 0,
+        let mut a = App { store, sound, ui, wishes: vec![], calm, update: Update::default(), touch: false, density: 1., safe: [0.; 2], screen: Screen::Menu, paused: true, game: None, id: Id::Stock(0), dialog: None, asked: false, menu: Menu::default(), editing: None, fx, clock: 0., cam: [200., 350., 1.], angle: 0., shown: 0., world: 0, area: rect(0., 0., 1., 1.), u: 1., scene: None, resting: 0,
             marks: Marks::default(), pops: vec![], kick: 0., cheer: 0., slow: 0., focus: (0., 0.), banner: None, done_at: 0., done_shown: false, squash: 0., gloom: 0., snub: 0., powered: None, hit: None, aiming: false, fast: false, moved: false, preview: None, still: None, fine: None, held: 0.,
             hint: (String::new(), 0., 0.), headline: None, hold: Hold { k: 0., x: 200., y: 350. }, fired_at: 0., pass_t: 0., fall_t: 0., bud_near: false, sighed: false, foresee: None, seen: 0, bell: 0, bell_at: 0., flow: 1., last_mult: 1, bloom_show: 0., rockets: vec![], owed: 0.,
             noted: vec![], note: (String::new(), 0.), acc: 0., before: vec![], wipe: 0., stars: 0, record: false, repeat: false, flowers_before: 0, ratio: 1., step: 0, spent: 0., frames: 0, hud: true, jolted: [0.; 2], shown_balls: vec![], last_mouse: [0.; 2], new_detail: false, last_event: String::new() };
@@ -453,7 +454,7 @@ impl App {
         self.mouse(mouse);
         self.tell(real);
         match self.screen {
-            Screen::Menu => { self.clock = if self.calm { 1. } else { self.clock + real }; self.menu_step(real); }
+            Screen::Menu => { self.clock = if self.calm { 1. } else { self.clock + real }; self.menu_step(real); self.news(); }
             Screen::Game => {
                 if self.editing.is_some() { self.clock += real; self.fx.step(real, real); self.cam[1] = 350. + self.edit_lift(); }
                 if !self.paused || self.done_shown && self.g().phase == Phase::Won { self.advance(real); }
@@ -568,7 +569,7 @@ impl App {
         true
     }
     /// The window lost or regained the player's attention.
-    pub fn attend(&mut self, here: bool) { self.sound.sleep(!here); if !here && self.screen == Screen::Game { self.pause(); } }
+    pub fn attend(&mut self, here: bool) { self.sound.sleep(!here); if here { self.update.look(false); } if !here && self.screen == Screen::Game { self.pause(); } }
 
     // ---------- drawing over the garden ----------
     fn pause_box(&self) -> Rect { if self.touch { rect(350., 5., 44., 44.) } else { rect(356., 8., 38., 38.) } }

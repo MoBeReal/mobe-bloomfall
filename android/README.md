@@ -2,7 +2,8 @@
 
 The same game as the Windows version, from the same Rust code: `src/` one folder up. This folder holds only what Android needs.
 
-Needs Android 9 or later, a 64-bit phone and Vulkan graphics. No permissions, no internet.
+Needs Android 9 or later, a 64-bit phone and Vulkan graphics. It plays without internet. The two permissions, internet and installing
+apps, are only for updates.
 
 ## Build
 
@@ -23,7 +24,7 @@ Without it the app is signed with this computer's test key. Android only install
 | | |
 |---|---|
 | `src/lib.rs` | The screen, touch, Back, pausing and returning |
-| `app/java/…/MainActivity.java` | Full screen, the clipboard and messages |
+| `app/java/…/MainActivity.java` | Full screen, the clipboard, messages and handing an update to Android |
 | `app/AndroidManifest.xml`, `app/res/` | What Android shows about the app |
 | `build.gradle.kts` | Runs Cargo, then packs the app. The version comes from `Cargo.toml` one folder up |
 

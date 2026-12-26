@@ -17,3 +17,4 @@ pub mod stage;
 pub mod studio;
 pub mod surface;
 pub mod ui;
+pub mod update;

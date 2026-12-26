@@ -7,7 +7,7 @@ Drop the dew and wake every coral bud. A 3D peg-shooter in 11 gardens, for Windo
 ## Download
 
 Get the latest `Bloomfall-…-windows-x64.exe` from [Releases](https://github.com/MoBeReal/mobe-bloomfall/releases). There's
-nothing to install and it needs no internet: put it anywhere and double-click it. Windows may warn about an unknown publisher
+nothing to install and it plays without internet: put it anywhere and double-click it. Windows may warn about an unknown publisher
 the first time, because the program isn't digitally signed: choose **More info**, then **Run anyway**.
 
 You need Windows 10 or 11 (64-bit) and a graphics card with Vulkan or DirectX 12. *Light graphics*, at the bottom of the menu,
@@ -15,7 +15,13 @@ helps on slower machines.
 
 **Android:** get the latest `Bloomfall-…-android.apk` from the same page and open it on the phone. Android asks you to allow
 installs from the app you opened it with, and may warn that it doesn't come from the Play Store. You need Android 9 or later, a
-64-bit phone and Vulkan graphics. The app asks for no permissions and needs no internet. It is new and has so far been tested only on an emulated phone.
+64-bit phone and Vulkan graphics. The game plays without internet. It is new and has so far been tested only on an emulated phone.
+
+**Updates:** the version number is in the corner of the title page. From 0.1.2 on, the game asks GitHub for a newer version when it
+starts and offers it on a card; *Check for updates* at the bottom of the menu asks right away. Nothing is downloaded until you
+choose **Update**. On Windows the game then replaces its own `.exe`, which keeps its file name, and starts again. On Android the
+phone asks you to confirm, and the first time also to allow Bloomfall to install apps. Progress stays. The game sends nothing
+about you, but GitHub sees the request, as with any web page.
 
 ## The game
 
@@ -76,6 +82,7 @@ Any host for static files can serve the `web` folder as it is.
 | `src/ui.rs` | Buttons, text and shapes |
 | `src/sound.rs` | Music and sound effects, all made while playing |
 | `src/save.rs`, `notes.rs` | Progress and field notes |
+| `src/update.rs` | The version number, asking GitHub for a newer one and fetching it |
 | `src/main.rs` | The window, keyboard and mouse |
 | `android/` | The Android app around the same game |
 | `assets/` | Gardens and characters as 3D data, icons, lettering |

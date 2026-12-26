@@ -27,6 +27,8 @@ The `quick` profile is for trying things out: much faster to build, still fast t
 - `assets/studio.z` is worked out by `examples/studio.rs` from `studio()`; run it after changing that function.
 - Progress is in `%APPDATA%\Bloomfall`. When trying things out, set `BLOOMFALL_DIR` to another folder.
 - Level order and ids must stay the same, or saved progress moves to other levels.
+- `update.rs` reads the GitHub releases and looks for files ending in `-windows-x64.exe` and `-android.apk`, with the sha256 GitHub lists. Games out there depend on those names, on tags like `v1.2.3` and on the repository's address: don't change them.
+- To try an update out, build with `BLOOMFALL_RELEASES=http://…` set: that game asks this address instead of GitHub. `cargo test github_answers -- --ignored` tries the real one.
 - Original game: no names, art, levels or music from Peggle.
 
 ## Working rules

@@ -2,7 +2,7 @@
 #![cfg(target_os = "android")]
 use android_activity::input::{InputEvent, KeyAction, Keycode, MotionAction};
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
-use bloomfall::{gpu::Gpu, play::{App, Key, Keys, Wish}, save::Store, sound::Sound, stage::Stage, ui::Input};
+use bloomfall::{gpu::Gpu, play::{App, Key, Keys, Wish}, save::Store, sound::Sound, stage::Stage, ui::Input, update};
 use jni::objects::{JObject, JString, JValue};
 use jni::{jni_sig, jni_str, JavaVM};
 use ndk::native_window::NativeWindow;
@@ -34,6 +34,8 @@ impl Java {
     fn leave(&self) { self.with(|env, a| env.call_method(a, jni_str!("leave"), jni_sig!("()V"), &[])?.v()); }
     fn copy(&self, s: &str) { self.with(|env, a| { let s = env.new_string(s)?; env.call_method(a, jni_str!("copy"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)])?.v() }); }
     fn paste(&self) -> Option<String> { self.with(|env, a| { let o = env.call_method(a, jni_str!("paste"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?; let s = env.cast_local::<JString>(o)?; s.try_to_string(env) }) }
+    fn install(&self, s: &str) { self.with(|env, a| { let s = env.new_string(s)?; env.call_method(a, jni_str!("install"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)])?.v() }); }
+    fn page(&self, s: &str) { self.with(|env, a| { let s = env.new_string(s)?; env.call_method(a, jni_str!("page"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)])?.v() }); }
     /// Tells the player why the game can't go on, then closes it.
     fn fail(&self, s: &str) { self.with(|env, a| { let s = env.new_string(s)?; env.call_method(a, jni_str!("fail"), jni_sig!("(Ljava/lang/String;)V"), &[JValue::Object(&s)])?.v() }); }
 }
@@ -87,7 +89,8 @@ impl Run {
         // the phone keeps the finished GPU programs, so only the first start has to build them
         let kept = files.map(|p| p.join(format!("programs-{:x}-{:x}", i.vendor, i.device)));
         let mut stage = Stage::new(Gpu::kept(device, queue, pane.config.format, kept));
-        let app = App::new(&mut stage, Store::load(), Sound::new(), java.look().calm);
+        let mut app = App::new(&mut stage, Store::load(), Sound::new(), java.look().calm);
+        app.update.look(false);
         log::info!("ready after {:.1} s, sound {}", t.elapsed().as_secs_f32(), if app.sound.is_silent() { "off" } else { "on" });
         Ok(Run { instance, adapter, pane: Some(pane), stage, app, lost })
     }
@@ -179,7 +182,7 @@ impl Game {
         if !i.down { i.mouse = AWAY; }
         (i.pressed, i.released, i.enter, i.wheel, i.tab) = (false, false, false, 0., 0);
         self.keys.hit.clear();
-        for w in std::mem::take(&mut r.app.wishes) { match w { Wish::Copy(s) => self.java.copy(&s), Wish::Paste => r.app.pasted(self.java.paste()), Wish::Quit => self.java.leave(), Wish::FullScreen => {} } }
+        for w in std::mem::take(&mut r.app.wishes) { match w { Wish::Copy(s) => self.java.copy(&s), Wish::Paste => r.app.pasted(self.java.paste()), Wish::Quit => self.java.leave(), Wish::Page(s) => self.java.page(s), Wish::Install(p) => self.java.install(&p.to_string_lossy()), Wish::FullScreen => {} } }
     }
 }
 
@@ -187,6 +190,7 @@ impl Game {
 fn android_main(android: AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("Bloomfall"));
     if let Some(p) = android.internal_data_path() { std::env::set_var("BLOOMFALL_DIR", p); }
+    update::tidy();
     let java = Java(android.clone());
     std::panic::set_hook(Box::new(move |p| {
         let s = format!("{p}\n{}", std::backtrace::Backtrace::force_capture());

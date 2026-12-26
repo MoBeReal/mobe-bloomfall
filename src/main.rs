@@ -1,6 +1,6 @@
 //! The window, the mouse and the keyboard. Everything else lives in the library.
 #![windows_subsystem = "windows"]
-use bloomfall::{gpu::Gpu, play::{App, Key, Keys, Wish}, save::Store, sound::Sound, stage::Stage, ui::Input};
+use bloomfall::{gpu::Gpu, play::{App, Key, Keys, Wish}, save::Store, sound::Sound, stage::Stage, ui::Input, update};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -57,7 +57,8 @@ fn build(window: &Arc<Window>) -> Result<Run, String> {
         queue.submit([enc.finish()]); queue.present(f);
     }
     let mut stage = Stage::new(Gpu::new(device, queue, format));
-    let app = App::new(&mut stage, Store::load(), Sound::new(), still());
+    let mut app = App::new(&mut stage, Store::load(), Sound::new(), still());
+    app.update.look(false);
     Ok(Run { surface, config, stage, app, lost })
 }
 
@@ -95,8 +96,10 @@ impl Game {
         let hand = r.app.ui.hot;
         if hand != self.hand { self.hand = hand; window.set_cursor(if hand { CursorIcon::Pointer } else { CursorIcon::Default }); }
         let wishes = std::mem::take(&mut r.app.wishes);
-        for w in wishes { match w { Wish::Quit => el.exit(), Wish::FullScreen => self.full(!self.full), Wish::Copy(_) | Wish::Paste => {} } }
-        if !self.shown { self.shown = true; self.last = None; }
+        for w in wishes { match w { Wish::Quit => el.exit(), Wish::FullScreen => self.full(!self.full), Wish::Page(p) => page(p),
+            Wish::Install(p) => match update::swap(&p) { Ok(()) => { window.set_visible(false); el.exit(); } Err(e) => if let Some(r) = &mut self.run { r.app.update.failed(&e); } },
+            Wish::Copy(_) | Wish::Paste => {} } }
+        if !self.shown { self.shown = true; self.last = None; update::tidy(); }
     }
 }
 
@@ -169,6 +172,16 @@ fn still() -> bool {
 }
 #[cfg(not(windows))]
 fn still() -> bool { false }
+
+/// Opens a web page in the player's browser.
+#[cfg(windows)]
+fn page(url: &str) {
+    #[link(name = "shell32")] extern "system" { fn ShellExecuteW(owner: isize, verb: *const u16, file: *const u16, args: *const u16, dir: *const u16, show: i32) -> isize; }
+    let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    unsafe { ShellExecuteW(0, w("open").as_ptr(), w(url).as_ptr(), std::ptr::null(), std::ptr::null(), 1); }
+}
+#[cfg(not(windows))]
+fn page(url: &str) { println!("{url}"); }
 
 /// Tells the player why the game can't go on.
 #[cfg(windows)]

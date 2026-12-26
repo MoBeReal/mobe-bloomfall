@@ -3,7 +3,7 @@ members = ["android"]
 
 [package]
 name = "bloomfall"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Bloomfall: drop the dew and wake every coral bud. A 3D peg-shooter for Windows and the browser."
 publish = false
@@ -23,6 +23,7 @@ png = "0.18.1"
 pollster = "1.0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11.3"
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 wgpu = "31"
 zune-jpeg = "0.5.19"
@@ -30,6 +31,14 @@ zune-jpeg = "0.5.19"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = "3.7.0"
 winit = "0.30"
+
+# the update check: Windows brings its own encryption and certificates, Android gets them with the game
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3.6.0", default-features = false, features = ["native-tls-no-default"] }
+
+[target.'cfg(not(windows))'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [build-dependencies]
 winresource = "0.1.34"
