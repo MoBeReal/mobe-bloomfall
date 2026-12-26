@@ -1,6 +1,7 @@
 //! The title page with its shelves, and the cards that come up before, during and after a garden.
 use crate::art::{DROPS, GARDENERS, WORLDS};
 use crate::game::{offer, Game, Gifts, PegKind, Phase, GIFTS};
+use crate::carry;
 use crate::levels::{Dare, Goal, Level, FINALES, LEVELS, LEVEL_COUNT, TRIALS};
 use crate::mine::{Plot, HEART, LEAST};
 use crate::notes;
@@ -16,7 +17,7 @@ const BEIGE: Ink = rgb(0xecd9bd);
 const DIM: Ink = rgba(0xfff4df, 0.16);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { Menu, Close, Start, Intro(Id), Resume, Edit(usize), Share(usize), ToRemove(usize), Remove(usize), NewRun, CarryOn, Plant(usize), Paste, Copy, Sound, Music, Restart, Pause, Gift(usize), /** type a friend's challenge */ Friend, TakeOn, /** share the score just made */ Send, Result }
+pub enum Act { Menu, Close, Start, Intro(Id), Resume, Edit(usize), Share(usize), ToRemove(usize), Remove(usize), NewRun, CarryOn, Plant(usize), Paste, Copy, Sound, Music, Restart, Pause, Gift(usize), /** type a friend's challenge */ Friend, TakeOn, /** share the score just made */ Send, Result, /** the code that carries progress away, and the card to bring one in */ MoveOut, MoveIn, Unpack }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Part {
     Title(String), Text(String), /** heavier */ Bold(String), /** the same, with room above */ Lead(String), /** a small piece of advice under a line */ Advice(String),
@@ -331,10 +332,10 @@ impl App {
         }
         y += h;
         // ---- settings
-        let set = [format!("Sound {}", on(self.store.sfx)), format!("Music {}", on(self.store.music)), format!("Graphics {}", if self.store.light { "light" } else { "full" }), format!("Full screen {}", on(self.store.full)), format!("Coral rings {}", on(self.store.marks)), if self.store.all { "All levels open".into() } else { "Levels open in order".into() }, "Quit".to_string()];
+        let set = [format!("Sound {}", on(self.store.sfx)), format!("Music {}", on(self.store.music)), format!("Graphics {}", if self.store.light { "light" } else { "full" }), format!("Full screen {}", on(self.store.full)), format!("Coral rings {}", on(self.store.marks)), if self.store.all { "All levels open".into() } else { "Levels open in order".into() }, "Move progress".to_string(), "Quit".to_string()];
         let widths: Vec<f32> = set.iter().map(|s| self.ui.width(s, 17., Bold) + 40.).collect();
         let mut rows: Vec<(f32, Vec<usize>)> = vec![(-12., vec![])];
-        for (i, w) in widths.iter().enumerate().filter(|(i, _)| !self.touch || ![3, 6].contains(i)) { if rows.last().unwrap().0 + w + 12. > vw - 32. { rows.push((-12., vec![])); } let l = rows.last_mut().unwrap(); l.0 += w + 12.; l.1.push(i); }
+        for (i, w) in widths.iter().enumerate().filter(|(i, _)| !self.touch || ![3, 7].contains(i)) { if rows.last().unwrap().0 + w + 12. > vw - 32. { rows.push((-12., vec![])); } let l = rows.last_mut().unwrap(); l.0 += w + 12.; l.1.push(i); }
         let h = 26. + rows.len() as f32 * 60. - 12. + 40. + self.menu.pad[1];
         self.ui.fill(rect(0., y, vw, h.max(vh - y)), 0., rgb(0x1b1a47));
         let mut pressed = None;
@@ -348,7 +349,7 @@ impl App {
             Some(0) => self.flip(false), Some(1) => self.flip(true),
             Some(2) => { self.store.light = !self.store.light; self.store.pace = 0; self.store.keep(); self.new_detail = true; }
             Some(3) => wish = Some(Wish::FullScreen), Some(4) => { self.store.marks = !self.store.marks; self.store.keep(); }
-            Some(5) => { self.store.all = !self.store.all; self.store.keep(); } Some(_) => wish = Some(Wish::Quit), None => {}
+            Some(5) => { self.store.all = !self.store.all; self.store.keep(); } Some(6) => act = Some(Act::MoveOut), Some(_) => wish = Some(Wish::Quit), None => {}
         }
         self.wishes.extend(wish);
         // ---- a slim scroll bar, and following the keyboard
@@ -581,6 +582,15 @@ impl App {
         d.typing = !send; d.read_only = send; d.code = code;
         self.open(d);
     }
+    /// One code carries the flowers, scores and field notes to another phone, PC or browser.
+    fn carry(&mut self, out: bool) {
+        let (title, say) = if out { ("Move your progress", "This code holds your flowers, scores and field notes. Enter it in Bloomfall on another phone, PC or browser.") } else { ("Bring your progress here", "Paste the code from your other device. What you have here stays, and the better score always counts.") };
+        let mut p = vec![Part::Title(title.into()), Part::Text(say.into()), Part::Code, Part::Say];
+        if out { p.extend([row(&[(Act::MoveIn, "I have a code")]), row(&[(Act::Close, "Back"), (Act::Copy, "Copy")])]); } else { p.push(row(&[(Act::Close, "Back"), (Act::Paste, "Paste"), (Act::Unpack, "Bring it in")])); }
+        let mut d = Dialog::new(p);
+        d.typing = !out; d.read_only = out; if out { d.code = carry::pack(&self.store); }
+        self.open(d);
+    }
     /// Escape: the harmless way out of a card.
     pub(crate) fn escape(&mut self) {
         let d = self.dialog.as_ref().unwrap();
@@ -605,6 +615,15 @@ impl App {
             Act::CarryOn => { let Some(r) = self.store.run.clone() else { return }; let id = Id::Wild(r.n); if r.s.is_none() || !self.resume(Resume { id, s: r.s }) { self.intro(id); } }
             Act::Pause => { self.store.resume = None; self.store.keep(); if self.g().level.wild > 0 { self.open_menu(); self.wild_intro(); } else { self.intro(self.id); } }
             Act::Gift(k) => self.take(k),
+            Act::MoveOut => self.carry(true),
+            Act::MoveIn => self.carry(false),
+            Act::Unpack => {
+                let Some(d) = self.dialog.as_mut() else { return };
+                let Some(q) = carry::unpack(&d.code) else { d.say = "That is not a progress code. Check that all of it was copied.".into(); return };
+                carry::merge(&mut self.store, &q); self.store.keep(); self.open_menu();
+                let n = self.store.flowers() as i64;
+                self.open(Dialog::new(vec![Part::Title("Welcome back".into()), Part::Text(format!("You now have {} and {} field notes here.", count(n, "flower", "flowers"), self.store.notes.count())), row(&[(Act::Close, "Gardens")])]));
+            }
             Act::Friend => self.dare(false),
             Act::Send => self.dare(true),
             Act::Result => self.result(),

@@ -1,4 +1,5 @@
 pub mod art;
+pub mod carry;
 pub mod editor;
 pub mod effects;
 pub mod game;

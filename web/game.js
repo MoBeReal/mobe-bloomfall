@@ -581,6 +581,16 @@ function mineIntro(id, l, g) {
   picker(g, i => { g = i; (store.pick ??= {})[id] = g; keep(); game.gardener = g; });
 }
 async function copy(s) { $('d-text').select(); let ok = false; try { await navigator.clipboard.writeText(s); ok = true; } catch { try { ok = document.execCommand('copy'); } catch {} } if ($('d-say')) $('d-say').textContent = ok ? 'Copied.' : 'Press and hold the code to copy it.'; }
+// One code carries the flowers, scores and field notes to another phone, PC or browser.
+function moveOut() {
+  const s = Carry.pack(store), shut = () => { $('veil').hidden = true; };
+  dialog(`<h2>Move your progress</h2><p>This code holds your flowers, scores and field notes. Enter it in Bloomfall on another phone, PC or browser.</p><textarea id="d-text" rows="5" spellcheck="false" aria-label="Progress code" readonly></textarea><p id="d-say" role="status"></p><div class="row"><button id="d-in">I have a code</button></div><div class="row"><button id="d-back">Back</button><button id="d-go" class="go">Copy</button></div>`, { 'd-back': shut, 'd-in': moveIn, 'd-go': () => copy(s) }); $('d-text').value = s;
+}
+function moveIn() {
+  dialog(`<h2>Bring your progress here</h2><p>Paste the code from your other device. What you have here stays, and the better score always counts.</p><textarea id="d-text" rows="5" spellcheck="false" autocapitalize="off" aria-label="Progress code"></textarea><p id="d-say" role="status"></p><div class="row"><button id="d-back">Back</button><button id="d-go" class="go">Bring it in</button></div>`, { 'd-back': moveOut, 'd-go': () => {
+    const q = Carry.unpack($('d-text').value); if (!q) { $('d-say').textContent = 'That is not a progress code. Check that all of it was copied.'; return; }
+    Carry.merge(store, q); keep(); menu(); const n = flowers(); dialog(`<h2>Welcome back</h2><p>You now have ${n} ${n === 1 ? 'flower' : 'flowers'} and ${Notes.count(store.notes)} field notes here.</p><div class="row"><button id="d-go" class="go">Gardens</button></div>`, { 'd-go': menu }); } }); $('d-text').focus();
+}
 // A challenge: the daily garden with a friend's score to beat. Its id is the code itself.
 const theDay = d => new Date(Math.floor(d / 10000), Math.floor(d / 100) % 100 - 1, d % 100).toLocaleDateString('en-US', { day: 'numeric', month: 'long' });
 function dareSend() {
@@ -649,7 +659,7 @@ addEventListener('keydown', e => {
   if (paused || game.phase !== 'aim') return; const s = e.shiftKey ? .003 : .02;
   if (e.key === 'ArrowLeft') angle = Math.max(-1.5, angle - s); else if (e.key === 'ArrowRight') angle = Math.min(1.5, angle + s); else if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { Sound.init(); game.fire(angle); } else return; e.preventDefault();
 });
-$('pause').onclick = pause; $('m-sfx').onclick = () => flip('sfx'); $('m-mus').onclick = () => flip('music'); $('m-all').onclick = () => { store.all = !store.all; keep(); const y = $('menu').scrollTop; menu(); $('menu').scrollTop = y; }; $('m-mark').onclick = () => { store.marks = !store.marks; keep(); toggles(); }; $('m-det').onclick = () => { store.light = !store.light; keep(); detail(); toggles(); };
+$('pause').onclick = pause; $('m-sfx').onclick = () => flip('sfx'); $('m-move').onclick = () => { Sound.init(); moveOut(); }; $('m-mus').onclick = () => flip('music'); $('m-all').onclick = () => { store.all = !store.all; keep(); const y = $('menu').scrollTop; menu(); $('menu').scrollTop = y; }; $('m-mark').onclick = () => { store.marks = !store.marks; keep(); toggles(); }; $('m-det').onclick = () => { store.light = !store.light; keep(); detail(); toggles(); };
 document.addEventListener('visibilitychange', () => { Sound.sleep(document.hidden); if (document.hidden) pause(); else setTimeout(revive, 300); });
 addEventListener('pointermove', e => tilt = e.clientX / vw * 2 - 1);
 addEventListener('resize', () => { resize(); seat(); backdrop(game ? game.level.world : glWorld); if (screen === 'menu') draw(); });

@@ -47,6 +47,15 @@ impl Notebook {
     pub fn have(&self, q: &Note) -> i64 { match self.0.get(q.id) { Some(Count::Many(n)) => (*n).min(q.n), Some(Count::Kinds(k)) => (k.len() as i64).min(q.n), None => 0 } }
     pub fn done(&self, q: &Note) -> bool { self.have(q) >= q.n }
     pub fn count(&self) -> usize { LIST.iter().filter(|q| self.done(q)).count() }
+    /// What a collecting note has so far.
+    pub fn kinds(&self, id: &str) -> &[i64] { match self.0.get(id) { Some(Count::Kinds(v)) => v, _ => &[] } }
+    pub fn add_kinds(&mut self, id: &str, new: impl Iterator<Item = i64>) {
+        let mut all = self.kinds(id).to_vec();
+        for k in new { if !all.contains(&k) { all.push(k); } }
+        if !all.is_empty() { self.0.insert(id.into(), Count::Kinds(all)); }
+    }
+    /// Brings a counting note up to `n`, never down.
+    pub fn at_least(&mut self, q: &Note, n: i64) { let n = n.min(q.n).max(self.have(q)); if n > 0 { self.0.insert(q.id.into(), Count::Many(n)); } }
     /// Adds one event and returns the notes it completed.
     pub fn see(&mut self, e: &Event, g: &Game) -> Vec<&'static Note> {
         let mut out = vec![];
