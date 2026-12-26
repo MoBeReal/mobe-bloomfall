@@ -15,7 +15,7 @@ helps on slower machines.
 
 **Android:** get the latest `Bloomfall-…-android.apk` from the same page and open it on the phone. Android asks you to allow
 installs from the app you opened it with, and may warn that it doesn't come from the Play Store. You need Android 9 or later, a
-64-bit phone and Vulkan graphics. The app asks for no permissions and needs no internet. It is new and has so far been tested mostly on an emulated phone.
+64-bit phone and Vulkan graphics. The app asks for no permissions and needs no internet. It is new and has so far been tested only on an emulated phone.
 
 ## The game
 
