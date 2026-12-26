@@ -5,7 +5,7 @@ use crate::carry;
 use crate::levels::{Dare, Goal, Level, FINALES, LEVELS, LEVEL_COUNT, TRIALS};
 use crate::mine::{Plot, HEART, LEAST};
 use crate::notes;
-use crate::play::{count, fmt, App, Key, Screen, Wish};
+use crate::play::{count, fmt, App, Duel, Key, Screen, Wish};
 use crate::save::{day, needs, Id, Record, Resume, Run, SLOTS, SLOT_NAMES};
 use crate::stage::{Face, Stage};
 use crate::ui::{rect, rgb, rgba, Icon, Ink, Pic, Rect, Side, Ui, Weight, CORAL, CREAM, GOLD, INK, WHITE};
@@ -17,7 +17,7 @@ const BEIGE: Ink = rgb(0xecd9bd);
 const DIM: Ink = rgba(0xfff4df, 0.16);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { Menu, Close, Start, Intro(Id), Resume, Edit(usize), Share(usize), ToRemove(usize), Remove(usize), NewRun, CarryOn, Plant(usize), Paste, Copy, Sound, Music, Restart, Pause, Gift(usize), /** type a friend's challenge */ Friend, TakeOn, /** share the score just made */ Send, Result, /** the code that carries progress away, and the card to bring one in */ MoveOut, MoveIn, Unpack }
+pub enum Act { Menu, Close, Start, Intro(Id), Resume, Edit(usize), Share(usize), ToRemove(usize), Remove(usize), NewRun, CarryOn, Plant(usize), Paste, Copy, Sound, Music, Restart, Pause, Gift(usize), /** type a friend's challenge */ Friend, TakeOn, /** start the first turn of two players */ Turns, /** share the score just made */ Send, Result, /** the code that carries progress away, and the card to bring one in */ MoveOut, MoveIn, Unpack }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Part {
     Title(String), Text(String), /** heavier */ Bold(String), /** the same, with room above */ Lead(String), /** a small piece of advice under a line */ Advice(String),
@@ -426,6 +426,12 @@ impl App {
         } else if let Some(t) = l.trial {
             let q = &GARDENERS[t.g];
             d = Dialog::new(vec![title, Part::Big(t.text.into(), 25.), Part::Who(t.g, format!("{} {}. You have {} drops.{}", q.name, q.text, t.drops, if t.no_snail { " The snail has the day off." } else { "" })), start]);
+        } else if l.duel {
+            let mut p = vec![Part::Title("Two players".into()), Part::Text(format!("Take turns in {}, a drop at a time, and pass the game on. You both get the same buds and {} drops. The higher score wins.", l.name, game.drops))];
+            if pick { p.push(Part::Pick); }
+            p.extend([Part::Power, row(&[(Act::Menu, "Gardens"), (Act::Turns, "Start")])]);
+            d = Dialog::new(p); d.pick = (g, None);
+            self.duel = Some(Duel { who: 0, other: Game::new(l.clone(), g, seed) });
         } else if let Some(q) = l.dare {
             let mut p = vec![Part::Title("A friend's challenge".into()), Part::Text(format!("The garden of {}, with {} coral buds. The score to beat:", date(q.day), game.coral_total)), Part::Big(fmt(q.score as f64), 46.)];
             if pick { p.push(Part::Pick); }
@@ -445,7 +451,7 @@ impl App {
             if help { p.push(Part::Bold("Two extra drops this time. You are close.".into())); }
             if pick { p.push(Part::Pick); }
             p.push(Part::Power);
-            if l.daily.is_some() { p.push(row(&[(Act::Friend, "I have a friend's code")])); }
+            if l.daily.is_some() { p.push(row(&[(Act::Friend, "I have a friend's code")])); } else if let Id::Stock(i) = id { p.push(row(&[(Act::Intro(Id::Duel(i)), "Two players")])); }
             p.push(start);
             d = Dialog::new(p); d.pick = (g, Some(id));
         }
@@ -474,6 +480,13 @@ impl App {
         let (full, trial, wild, tally, drops) = (g.full, g.trial, g.level.wild > 0, g.tally, g.drops_left as i64);
         let (points, own) = (g.level.points as f64, g.level.daily.is_some() || g.level.mine);
         if !won { self.sound.chime(false); }
+        if g.level.duel {
+            if self.waiting() { return self.pass_on(); }
+            let Some(d) = &self.duel else { return };
+            let (a, b) = if d.who == 1 { (d.other.score, g.score) } else { (g.score, d.other.score) };
+            let title = match a.cmp(&b) { std::cmp::Ordering::Equal => "A perfect tie!", std::cmp::Ordering::Greater => "Player 1 wins!", _ => "Player 2 wins!" };
+            return self.open(Dialog::new(vec![Part::Title(title.into()), Part::Big(fmt(a.max(b) as f64), 46.), Part::Text(format!("Player 1: {}. Player 2: {}.", fmt(a as f64), fmt(b as f64))), row(&[(Act::Menu, "Gardens"), (Act::Intro(self.id), "Play again")])]).crowned(Face::Glad));
+        }
         if let Some(q) = g.level.dare {
             let by = g.score - q.score;
             let text = if by == 0 { "The very same score as your friend.".into() } else { format!("{} {} your friend's {}.", fmt(by.abs() as f64), if by > 0 { "more than" } else { "short of" }, fmt(q.score as f64)) };
@@ -615,6 +628,7 @@ impl App {
             Act::CarryOn => { let Some(r) = self.store.run.clone() else { return }; let id = Id::Wild(r.n); if r.s.is_none() || !self.resume(Resume { id, s: r.s }) { self.intro(id); } }
             Act::Pause => { self.store.resume = None; self.store.keep(); if self.g().level.wild > 0 { self.open_menu(); self.wild_intro(); } else { self.intro(self.id); } }
             Act::Gift(k) => self.take(k),
+            Act::Turns => { self.begin(); self.call(); }
             Act::MoveOut => self.carry(true),
             Act::MoveIn => self.carry(false),
             Act::Unpack => {
@@ -699,8 +713,9 @@ impl App {
         if act.is_none() && self.ui.input.enter && self.ui.focus.is_none() { if let Some(Part::Row(b)) = d.parts.iter().rev().find(|p| matches!(p, Part::Row(_))) { act = b.last().map(|q| Pressed::Act(q.0)); } }
         match act {
             Some(Pressed::Gardener(g)) => {
+                if let (Id::Duel(_), Some(q)) = (self.id, &mut self.duel) { q.other.gardener = g; }
                 d.pick.0 = g;
-                match d.pick.1 { Some(id) => { self.store.pick.insert(id.into(), g); if let Some(q) = &mut self.game { q.gardener = g; } } None => self.store.wild_g = g }
+                match d.pick.1 { Some(id) => { self.store.pick.insert(id.into(), g); if let Some(q) = &mut self.game { q.gardener = g; } } None => if let Some(q) = &mut self.game { q.gardener = g; } else { self.store.wild_g = g } }
                 self.store.keep(); self.dialog = Some(d);
             }
             Some(Pressed::Act(a)) => { self.dialog = Some(d); self.act(a); }

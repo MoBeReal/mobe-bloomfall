@@ -9,7 +9,7 @@ try { store = { ...store, ...JSON.parse(localStorage.getItem('bloomfall') || '{}
 const keep = () => { try { localStorage.setItem('bloomfall', JSON.stringify(store)); } catch {} };
 const day = (back = 0) => { const d = new Date(); d.setDate(d.getDate() - back); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
 const SLOTS = 6, NAMES = ['First patch', 'Second patch', 'Third patch', 'Fourth patch', 'Fifth patch', 'Sixth patch'], mineLevel = id => Mine.level(store.mine?.[+id.slice(1)], NAMES[+id.slice(1)]);
-const levelOf = id => typeof id === 'string' && id[0] === 'c' ? Core.dareLevel(id) : typeof id === 'string' && id[0] === 'm' ? mineLevel(id) : typeof id === 'string' && id[0] === 't' ? Core.trialLevel(+id.slice(1)) : typeof id === 'string' && id[0] === 'f' ? Core.finaleLevel(+id.slice(1)) : typeof id === 'string' && id[0] === 'w' ? Core.wildLevel(store.run.seed, +id.slice(1)) : typeof id === 'number' && id < 100 ? LEVELS[id] : Core.dailyLevel(+id);
+const levelOf = id => typeof id === 'string' && id[0] === 'd' ? { ...LEVELS[+id.slice(1)], duel: true } : typeof id === 'string' && id[0] === 'c' ? Core.dareLevel(id) : typeof id === 'string' && id[0] === 'm' ? mineLevel(id) : typeof id === 'string' && id[0] === 't' ? Core.trialLevel(+id.slice(1)) : typeof id === 'string' && id[0] === 'f' ? Core.finaleLevel(+id.slice(1)) : typeof id === 'string' && id[0] === 'w' ? Core.wildLevel(store.run.seed, +id.slice(1)) : typeof id === 'number' && id < 100 ? LEVELS[id] : Core.dailyLevel(+id);
 const open = i => store.all || (i === 0 || !!((store.best[i - 1]?.stars || 0) & 1));
 const bits = m => (m & 1) + (m >> 1 & 1) + (m >> 2 & 1), flowers = () => LEVELS.reduce((n, _, i) => n + bits(store.best[i]?.stars || 0), 0) + Core.TRIALS.reduce((n, _, k) => n + (store.best['t' + k] ? 1 : 0), 0);
 const needs = k => k * 3 + 2; // flowers that open trial k
@@ -182,12 +182,13 @@ function react(e) {
     game.cleared.sort((a, b) => a.at - b.at).forEach((p, i, a) => pops.push({ p, i, t: .12 + i * Math.min(.045, 1.1 / a.length) }));
     if (e.chain >= 5 && game.phase === 'aim') text(200, 112, 'Shot ' + fmt(e.shot), 20, '#fff4df', 1.6);
     if (game.phase === 'won') { game.pegs.filter(p => !p.gone).forEach((p, i) => { p.waveAt = clock + .3 + (H - p.y) / 700 + Math.abs(p.x - 200) / 900; }); doneAt = clock + (game.finale ? 2.6 : 1.8); if (game.finale && !game.level.wild) salute(); game.repeat = !!store.best[levelId]; if (game.trial && !game.finale) { banner = { t: 0, s: game.level.boss?.done || 'Nice drop!' }; if (!game.boss) Sound.finale(); cheer = 4; } record(); }
-    else if (game.phase === 'lost') { doneAt = clock + (game.trial ? 1.3 : 2.3); if (!game.trial) game.pegs.filter(p => p.kind === 'coral' && !p.gone).slice(0, 14).forEach((p, i) => { rings.push({ x: p.x, y: p.y, t: -i * .06, col: '#ffd0a8', big: 1 }); for (let k = 0; k < 3; k++) { text(p.x + 9 + k * 6, p.y - 11 - k * 9, 'z', 13 + k * 3, '#e8f0ff', 1.5); texts[texts.length - 1].t = -i * .05 - k * .28; } }); store.resume = null; (store.fails ??= {})[levelId] = (store.fails[levelId] || 0) + 1; keep(); }
-    else { save(); if (game.drops === 1) { if (!headline) hint('Last drop', 2); } else if (!game.trial) teach(); }
+    else if (game.phase === 'lost') { doneAt = clock + (game.trial ? 1.3 : 2.3); if (!game.trial) game.pegs.filter(p => p.kind === 'coral' && !p.gone).slice(0, 14).forEach((p, i) => { rings.push({ x: p.x, y: p.y, t: -i * .06, col: '#ffd0a8', big: 1 }); for (let k = 0; k < 3; k++) { text(p.x + 9 + k * 6, p.y - 11 - k * 9, 'z', 13 + k * 3, '#e8f0ff', 1.5); texts[texts.length - 1].t = -i * .05 - k * .28; } }); if (!game.level.duel) { store.resume = null; (store.fails ??= {})[levelId] = (store.fails[levelId] || 0) + 1; keep(); } }
+    else { save(); if (game.level.duel && !over(duel.other)) { doneAt = clock + 1; return; } if (game.drops === 1) { if (!headline) hint('Last drop', 2); } else if (!game.trial) teach(); }
   }
 }
-function save() { if (game?.phase === 'aim') { store.resume = { id: levelId, s: game.save() }; if (game.level.wild) store.run.s = store.resume.s; keep(); } }
+function save() { if (game?.level.duel) return; if (game?.phase === 'aim') { store.resume = { id: levelId, s: game.save() }; if (game.level.wild) store.run.s = store.resume.s; keep(); } }
 function record() {
+  if (game.level.duel) return;
   if (game.level.wild) { store.resume = null; keep(); return; }
   if (game.level.dare) { store.resume = null; keep(); return; }
   const old = store.best[levelId] || { score: 0, stars: 0 }; game.before = flowers();
@@ -241,6 +242,7 @@ function draw() {
   }
   if (game.pad > 0) label('×' + game.pad, 200, 642, 14, '#fff', 'center');
 
+  if (game.level.duel && z < 1.05) { label(`Player ${duel.who + 1}`, 322, 78, 16, '#ffe27a', 'center', 700); label(`Player ${2 - duel.who}: ${fmt(duel.other.score)}`, 322, 95, 13, '#fff', 'center', 700); }
   if (game.level.dare && z < 1.05) label(`Beat ${fmt(game.level.dare.score)}`, 322, 78, 15, '#ffe27a', 'center', 700);
   if (game.trial && z < 1.05) { const t = game.trial, live = { chain: game.chain, shot: game.shot, caps: game.capHits || 0, hops: game.hops || 0, rides: game.rides || 0, splits: game.splits || 0, banks: game.banks || 0, strings: game.strung?.size || 0, booms: game.booms || 0, air: Math.floor(game.shotT || 0), catch: game.tally.catch, boss: game.tally.boss }[t.goal]; if (t.goal !== 'clear') label(`${fmt(game.phase === 'fly' || t.goal === 'catch' || t.goal === 'boss' ? live : Math.min(t.n, game.tally[t.goal]))} of ${fmt(t.n)}`, 314, 58, 15, '#ffe27a', 'center', 700); }
   if (game.boss && z < 1.05) bossMarks();
@@ -432,11 +434,12 @@ function intro(id) {
   if (l.wild && store.run.owed) return giftCard(id); // left before choosing
   const make = () => { game = new Game(l, l.wild ? store.run.g : g, undefined, l.wild ? { ...store.run.gifts } : {}); shown = 0; show(id); }; make();
   if (l.wild) { game.drops = store.run.drops; return dialog(`<h2>${l.name}</h2><p>${game.coralTotal} coral buds, ${game.drops} drops</p><p class="big">${fmt(store.run.total)}</p>${carried(store.run.gifts)}<div class="row"><button id="d-back">Gardens</button><button id="d-go" class="go">Start</button></div>`, { 'd-back': menu, 'd-go': begin }); }
+  if (l.duel) return duelIntro(id, l, g);
   if (l.dare) return dareIntro(id, l, g);
   if (l.trial) return trialIntro(id, l); if (l.mine) return mineIntro(id, l, g);
   if (id === 0 && !store.best[0] && !store.tips?.aim) return begin(); // the very first game starts right away
   const b = store.best[id]?.stars || 0, help = !l.daily && (store.fails?.[id] || 0) >= 2; // the daily garden is the same for everyone if (help) game.drops += 2;
-  dialog(`<h2>${l.name}</h2><ul><li>${star(b & 1)}Bloom all ${game.coralTotal} coral buds</li><li>${star(b & 2)}Finish with 3 drops to spare</li><li>${star(b & 4)}Score ${fmt(l.points)}</li></ul>${help ? '<p style="font-weight:700">Two extra drops this time. You are close.</p>' : ''}${PICK()}${l.daily ? '<div class="row"><button id="d-dare">I have a friend\'s code</button></div>' : ''}<div class="row"><button id="d-back">Gardens</button><button id="d-go" class="go">Start</button></div>`, { 'd-back': menu, 'd-go': begin, ...(l.daily ? { 'd-dare': () => dareEntry(id) } : {}) });
+  dialog(`<h2>${l.name}</h2><ul><li>${star(b & 1)}Bloom all ${game.coralTotal} coral buds</li><li>${star(b & 2)}Finish with 3 drops to spare</li><li>${star(b & 4)}Score ${fmt(l.points)}</li></ul>${help ? '<p style="font-weight:700">Two extra drops this time. You are close.</p>' : ''}${PICK()}<div class="row">${l.daily ? '<button id="d-dare">I have a friend\'s code</button>' : '<button id="d-two">Two players</button>'}</div><div class="row"><button id="d-back">Gardens</button><button id="d-go" class="go">Start</button></div>`, { 'd-back': menu, 'd-go': begin, ...(l.daily ? { 'd-dare': () => dareEntry(id) } : { 'd-two': () => intro('d' + id) }) });
   picker(g, i => { g = i; (store.pick ??= {})[id] = g; keep(); game.gardener = g; });
 }
 const PICK = () => `<div class="pick"${gardenerOpen(1) ? '' : ' hidden'}>${Art.GARDENERS.map((q, i) => `<button data-g="${i}" ${gardenerOpen(i) ? '' : 'disabled'}><canvas></canvas>${q.name}</button>`).join('')}</div><p class="pow"></p>`;
@@ -513,6 +516,7 @@ const ADVICE = ['Aim at the lowest coral buds first. The drop clears others on i
 const CROWN = '<canvas class="crown" aria-hidden="true"></canvas>'; // the gardener looks over the top of the card
 function crown(mood) { const q = $('dlg').querySelector('.crown'); if (!q) return; $('dlg').classList.add('tall'); q.classList.add(mood); portrait(q, game.gardener, mood); idle = 0; if (gl) render3d(); /* the portrait used the main canvas, so repaint it at once */ }
 function result() {
+  if (game.level.duel) return duelResult();
   if (game.level.dare) return dareResult();
   if (game.boss) return finaleResult();
   if (game.trial) return trialResult();
@@ -591,6 +595,19 @@ function moveIn() {
     const q = Carry.unpack($('d-text').value); if (!q) { $('d-say').textContent = 'That is not a progress code. Check that all of it was copied.'; return; }
     Carry.merge(store, q); keep(); menu(); const n = flowers(); dialog(`<h2>Welcome back</h2><p>You now have ${n} ${n === 1 ? 'flower' : 'flowers'} and ${Notes.count(store.notes)} field notes here.</p><div class="row"><button id="d-go" class="go">Gardens</button></div>`, { 'd-go': menu }); } }); $('d-text').focus();
 }
+// Two players on one screen: the same garden for each, a drop at a time. `duel.other` is the garden of whoever is waiting.
+let duel = null;
+const over = g => g.phase === 'won' || g.phase === 'lost', drop = () => { if (!(doneAt && game.phase === 'aim')) game.fire(angle); }; // not while the other player's garden is on its way
+function duelIntro(id, l, g) {
+  duel = { who: 0, other: new Game(l, g, game.seed) };
+  dialog(`<h2>Two players</h2><p>Take turns in ${l.name}, a drop at a time, and pass the game on. You both get the same buds and ${game.drops} drops. The higher score wins.</p>${PICK()}<div class="row"><button id="d-back">Gardens</button><button id="d-go" class="go">Start</button></div>`, { 'd-back': menu, 'd-go': () => { begin(); turn(); } }); picker(g, i => { game.gardener = duel.other.gardener = i; });
+}
+const turn = () => { headline = { s: `Player ${duel.who + 1}`, y: 300, t: 0, life: 1.5, size: 44 }; };
+function duelResult() {
+  if (!over(duel.other)) { const g = duel.other; duel.other = game; duel.who = 1 - duel.who; game = g; shown = g.score; show(levelId); begin(); return turn(); }
+  const [a, b] = duel.who ? [duel.other.score, game.score] : [game.score, duel.other.score];
+  dialog(`${CROWN}<h2>${a === b ? 'A perfect tie!' : `Player ${a > b ? 1 : 2} wins!`}</h2><p class="big">${fmt(Math.max(a, b))}</p><p>Player 1: ${fmt(a)}. Player 2: ${fmt(b)}.</p><div class="row"><button id="d-menu">Gardens</button><button id="d-go" class="go">Play again</button></div>`, { 'd-menu': menu, 'd-go': () => intro(levelId) }); crown('glad');
+}
 // A challenge: the daily garden with a friend's score to beat. Its id is the code itself.
 const theDay = d => new Date(Math.floor(d / 10000), Math.floor(d / 100) % 100 - 1, d % 100).toLocaleDateString('en-US', { day: 'numeric', month: 'long' });
 function dareSend() {
@@ -649,7 +666,7 @@ const aim = e => { const p = point(e); if (p.y <= ORIGIN.y + 6) return;
 const steady = () => { if (aiming && still && !fine && clock - still.at > .45) { fine = { x: still.x, y: still.y, a: angle }; buzz(12); Sound.tap(500); if (!(store.tips?.fine > 1)) { (store.tips ??= {}).fine = (store.tips.fine || 0) + 1; keep(); hint('Fine aim: small moves now turn it gently', 2.6); } } };
 cv.addEventListener('pointerdown', e => { Sound.init(); if (editing && e.button < 1) { try { cv.setPointerCapture(e.pointerId); } catch {} return touch(point(e)); } if (paused || !game || e.button > 0) return; try { cv.setPointerCapture(e.pointerId); } catch {} if (game.phase === 'aim') { aiming = true; fine = still = null; aim(e); } else if (game.phase === 'won' && rockets.length) { rockets = []; owed = 0; doneAt = clock; } else if (!game.letGo()) fast = true; });
 cv.addEventListener('pointermove', e => { if (editing) return pull(point(e)); if (!paused && game?.phase === 'aim' && (aiming || e.pointerType === 'mouse')) aim(e); });
-cv.addEventListener('pointerup', e => { if (editing) return lift(); fast = false; if (!aiming) return; aiming = false; if (!paused && point(e).y > ORIGIN.y + 6) { aim(e); fine = still = null; game.fire(angle); } });
+cv.addEventListener('pointerup', e => { if (editing) return lift(); fast = false; if (!aiming) return; aiming = false; if (!paused && point(e).y > ORIGIN.y + 6) { aim(e); fine = still = null; drop(); } });
 cv.addEventListener('pointercancel', () => { if (editing) lift(); aiming = fast = false; });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('keydown', e => {
@@ -657,7 +674,7 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') { if ($('veil').hidden) pause(); else $('d-go')?.click(); e.preventDefault(); return; }
   if (!paused && !e.repeat && (e.key === ' ' || e.key === 'Enter') && game.letGo()) { e.preventDefault(); return; }
   if (paused || game.phase !== 'aim') return; const s = e.shiftKey ? .003 : .02;
-  if (e.key === 'ArrowLeft') angle = Math.max(-1.5, angle - s); else if (e.key === 'ArrowRight') angle = Math.min(1.5, angle + s); else if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { Sound.init(); game.fire(angle); } else return; e.preventDefault();
+  if (e.key === 'ArrowLeft') angle = Math.max(-1.5, angle - s); else if (e.key === 'ArrowRight') angle = Math.min(1.5, angle + s); else if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { Sound.init(); drop(); } else return; e.preventDefault();
 });
 $('pause').onclick = pause; $('m-sfx').onclick = () => flip('sfx'); $('m-move').onclick = () => { Sound.init(); moveOut(); }; $('m-mus').onclick = () => flip('music'); $('m-all').onclick = () => { store.all = !store.all; keep(); const y = $('menu').scrollTop; menu(); $('menu').scrollTop = y; }; $('m-mark').onclick = () => { store.marks = !store.marks; keep(); toggles(); }; $('m-det').onclick = () => { store.light = !store.light; keep(); detail(); toggles(); };
 document.addEventListener('visibilitychange', () => { Sound.sleep(document.hidden); if (document.hidden) pause(); else setTimeout(revive, 300); });

@@ -14,19 +14,19 @@ pub const SLOT_NAMES: [&str; SLOTS] = ["First patch", "Second patch", "Third pat
 /// Which garden is being played.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
-pub enum Id { Stock(usize), Trial(usize), Wild(i64), Mine(usize), Day(i64), /** the last level of a garden */ Finale(usize), /** a friend's score to beat */ Dare(Dare) }
-impl From<Id> for String { fn from(i: Id) -> String { match i { Id::Stock(n) => n.to_string(), Id::Trial(n) => format!("t{n}"), Id::Wild(n) => format!("w{n}"), Id::Mine(n) => format!("m{n}"), Id::Day(n) => n.to_string(), Id::Finale(n) => format!("f{n}"), Id::Dare(q) => q.code() } } }
+pub enum Id { Stock(usize), Trial(usize), Wild(i64), Mine(usize), Day(i64), /** the last level of a garden */ Finale(usize), /** a friend's score to beat */ Dare(Dare), /** two players in this garden */ Duel(usize) }
+impl From<Id> for String { fn from(i: Id) -> String { match i { Id::Stock(n) => n.to_string(), Id::Trial(n) => format!("t{n}"), Id::Wild(n) => format!("w{n}"), Id::Mine(n) => format!("m{n}"), Id::Day(n) => n.to_string(), Id::Finale(n) => format!("f{n}"), Id::Dare(q) => q.code(), Id::Duel(n) => format!("d{n}") } } }
 impl TryFrom<String> for Id {
     type Error = String;
     fn try_from(s: String) -> Result<Id, String> {
         let n = |s: &str| s.parse::<usize>().ok();
-        let id = match s.as_bytes().first() { Some(b'c') => Dare::read(&s).map(Id::Dare), Some(b't') => n(&s[1..]).filter(|k| *k < TRIALS.len()).map(Id::Trial), Some(b'f') => n(&s[1..]).filter(|k| *k < FINALES.len()).map(Id::Finale), Some(b'w') => n(&s[1..]).map(|k| Id::Wild(k as i64)), Some(b'm') => n(&s[1..]).filter(|k| *k < SLOTS).map(Id::Mine), _ => n(&s).and_then(|k| if k < LEVEL_COUNT { Some(Id::Stock(k)) } else if k > 9999 { Some(Id::Day(k as i64)) } else { None }) };
+        let id = match s.as_bytes().first() { Some(b'd') => n(&s[1..]).filter(|k| *k < LEVEL_COUNT).map(Id::Duel), Some(b'c') => Dare::read(&s).map(Id::Dare), Some(b't') => n(&s[1..]).filter(|k| *k < TRIALS.len()).map(Id::Trial), Some(b'f') => n(&s[1..]).filter(|k| *k < FINALES.len()).map(Id::Finale), Some(b'w') => n(&s[1..]).map(|k| Id::Wild(k as i64)), Some(b'm') => n(&s[1..]).filter(|k| *k < SLOTS).map(Id::Mine), _ => n(&s).and_then(|k| if k < LEVEL_COUNT { Some(Id::Stock(k)) } else if k > 9999 { Some(Id::Day(k as i64)) } else { None }) };
         id.ok_or(s)
     }
 }
 impl Id {
     /// Morning, golden hour or evening.
-    pub fn hour(self) -> usize { match self { Id::Finale(_) => 2, Id::Dare(q) => (q.day % 3) as usize, Id::Stock(n) | Id::Trial(n) | Id::Mine(n) => n % 3, Id::Wild(n) | Id::Day(n) => (n % 3) as usize } }
+    pub fn hour(self) -> usize { match self { Id::Finale(_) => 2, Id::Dare(q) => (q.day % 3) as usize, Id::Stock(n) | Id::Trial(n) | Id::Mine(n) | Id::Duel(n) => n % 3, Id::Wild(n) | Id::Day(n) => (n % 3) as usize } }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -102,7 +102,7 @@ impl Store {
     }
     pub fn level(&self, id: Id) -> Level {
         match id {
-            Id::Stock(i) => Level::stock(i), Id::Trial(k) => Level::trial(k), Id::Finale(k) => Level::finale(k), Id::Dare(q) => Level::dare(q), Id::Day(d) => Level::daily(d, None),
+            Id::Stock(i) => Level::stock(i), Id::Trial(k) => Level::trial(k), Id::Finale(k) => Level::finale(k), Id::Dare(q) => Level::dare(q), Id::Duel(i) => Level::duel(i), Id::Day(d) => Level::daily(d, None),
             Id::Wild(n) => Level::wild(self.run.as_ref().map_or(1, |r| r.seed), n),
             Id::Mine(s) => self.plot(s).unwrap_or_default().level(SLOT_NAMES[s]),
         }
@@ -114,7 +114,7 @@ mod tests {
     use super::*;
     #[test]
     fn ids_survive_the_save_file() {
-        for id in [Id::Stock(0), Id::Stock(32), Id::Trial(23), Id::Finale(10), Id::Dare(Dare { day: 20261226, score: 151000 }), Id::Wild(40), Id::Mine(5), Id::Day(20261225)] { assert_eq!(Id::try_from(String::from(id)), Ok(id)); }
+        for id in [Id::Stock(0), Id::Stock(32), Id::Trial(23), Id::Finale(10), Id::Duel(7), Id::Dare(Dare { day: 20261226, score: 151000 }), Id::Wild(40), Id::Mine(5), Id::Day(20261225)] { assert_eq!(Id::try_from(String::from(id)), Ok(id)); }
         assert_eq!(Dare { day: 20261226, score: 151000 }.code(), "cc29nu0038igmw", "the browser writes the same code");
         for bad in ["", "t99", "cc29nu0038igmx", "f11", "m9", "500", "x"] { assert!(Id::try_from(bad.to_string()).is_err()); }
     }

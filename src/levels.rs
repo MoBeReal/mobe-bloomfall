@@ -979,6 +979,8 @@ pub struct Level {
     pub trial: Option<Trial>,
     pub boss: Option<&'static Finale>,
     pub dare: Option<Dare>,
+    /// Two players take turns.
+    pub duel: bool,
     pub mine: bool,
     /// Made by the player, and not the example garden.
     pub own: bool,
@@ -988,7 +990,7 @@ pub struct Level {
 impl Level {
     pub fn stock(i: usize) -> Level {
         let l = &LEVELS[i];
-        Level { name: l.name.into(), world: l.world, coral: l.coral, points: l.points, frost: l.frost, share: 0., daily: None, wild: 0, trial: None, boss: None, dare: None, mine: false, own: false, layout: Layout::Stock(i) }
+        Level { name: l.name.into(), world: l.world, coral: l.coral, points: l.points, frost: l.frost, share: 0., daily: None, wild: 0, trial: None, boss: None, dare: None, duel: false, mine: false, own: false, layout: Layout::Stock(i) }
     }
     pub fn trial(k: usize) -> Level {
         let t = TRIALS[k];
@@ -996,6 +998,9 @@ impl Level {
     }
     pub fn dare(q: Dare) -> Level {
         Level { dare: Some(q), ..Level::daily(q.day, None) }
+    }
+    pub fn duel(i: usize) -> Level {
+        Level { duel: true, ..Level::stock(i) }
     }
     pub fn finale(k: usize) -> Level {
         let f = &FINALES[k];
@@ -1013,7 +1018,7 @@ impl Level {
             (_, true, false) => 0.17,
             _ => 0.215,
         };
-        Level { name, world, coral: 18, points: 130000, frost: if rich && world == 5 { 0.12 } else { 0. }, share, daily: Some(seed), wild: 0, trial: None, boss: None, dare: None, mine: false, own: false, layout: Layout::Daily { seed, at } }
+        Level { name, world, coral: 18, points: 130000, frost: if rich && world == 5 { 0.12 } else { 0. }, share, daily: Some(seed), wild: 0, trial: None, boss: None, dare: None, duel: false, mine: false, own: false, layout: Layout::Daily { seed, at } }
     }
     /// One stop on an endless run: denser and frostier the further you get.
     pub fn wild(seed: i64, n: i64) -> Level {
@@ -1029,6 +1034,7 @@ impl Level {
             trial: None,
             boss: None,
             dare: None,
+            duel: false,
             mine: false,
             own: false,
             layout: Layout::Wild { seed, n },

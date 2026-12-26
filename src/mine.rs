@@ -168,6 +168,7 @@ impl Plot {
             trial: None,
             boss: None,
             dare: None,
+            duel: false,
             mine: true,
             own: self.encode() != HEART,
             layout: Layout::Mine(self.clone()),
