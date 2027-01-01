@@ -31,7 +31,9 @@ fn gold(y: f32) -> vec3f { let u = clamp((y + .75) / .85, 0., 1.); let a = vec3f
     a = smoothstep(0., 1., .5 - d / (1. + o.line.y)); if (o.line.w > 0.) { c = vec4f(gold(o.line.z + o.p.y / r), c.a); }
   } else if (kind == 3 && r < 0.) { return vec4f(textureSampleLevel(picture, smooth_, o.uv, 0.).rgb, 1.); } // the 3D picture
   else if (kind == 3) {
-    var t = vec4f(0.); for (var i = 0; i < 16; i++) { t += textureSampleLevel(picture, smooth_, o.uv + dx * (f32(i & 3) - 1.5) * .25 + dy * (f32(i >> 2u) - 1.5) * .25, 0.); } t /= 16.;
+    // a picture shown about as large as it is needs one look, a shrunken one an average
+    let dots = vec2f(textureDimensions(picture)); var t = textureSampleLevel(picture, smooth_, o.uv, 0.);
+    if (max(length(dx * dots), length(dy * dots)) > 1.3) { t = vec4f(0.); for (var i = 0; i < 16; i++) { t += textureSampleLevel(picture, smooth_, o.uv + dx * (f32(i & 3) - 1.5) * .25 + dy * (f32(i >> 2u) - 1.5) * .25, 0.); } t /= 16.; }
     if (o.line.w > 0.) { t = vec4f(mix(t.rgb, vec3f(dot(t.rgb, vec3f(.21, .72, .07))), o.line.w), t.a); }
     a = o.c0.a; if (r > 0.) { a *= cover(round_box(o.p, o.half, r), vec4f(0.)); } return vec4f(t.rgb * o.c0.rgb * a, t.a * a);
   } else if (kind == 4) { // everything outside the spotlight falls into shade

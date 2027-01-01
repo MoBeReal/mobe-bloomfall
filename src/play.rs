@@ -76,26 +76,36 @@ impl App {
     /// Turns the game into its phone version: page sizes follow the screen's density, and hints talk about fingers.
     pub fn handheld(&mut self, density: f32, safe: [f32; 2]) { self.touch = true; self.density = density.max(0.5); self.safe = safe; }
     /// How finely the 3D picture is drawn. Phone screens have more dots than anyone can see.
-    fn sharp(&self) -> f32 { self.ratio * if self.touch { (2.2 / self.density).min(1.) } else { 1. } }
+    fn sharp(&self) -> f32 {
+        let k = self.ratio * if self.touch { (2.2 / self.density).min(1.) } else { 1. };
+        if self.store.bare { k.min(600. / self.area.w.min(self.area.h).max(1.)) } else { k }
+    }
+    /// The most dots the short side of the screen needs. Android then draws fewer and lets the screen enlarge them, which costs nothing.
+    pub fn enough(&self) -> f32 { if self.store.bare { 720. } else { f32::MAX } }
     pub(crate) fn random(&mut self) -> f64 { self.fx.n() }
     pub(crate) fn seed(&mut self) -> i64 { (self.fx.n() * 1e8) as i64 }
     pub fn g(&self) -> &Game { self.game.as_ref().expect("a garden is open") }
 
     // ---------- speed ----------
     pub(crate) fn detail(&mut self, stage: &mut Stage) {
-        let (ratio, soft, shadow) = if self.store.light { (0.7, 0.35, 0) } else { PACE[self.step as usize] };
-        self.ratio = ratio; stage.soft = soft; stage.gpu.shadows(shadow); self.scene = None;
+        let (ratio, soft, shadow) = if self.store.bare { (1., 0.5, 1024) } else if self.store.light { (0.7, 0.35, 0) } else { PACE[self.step as usize] };
+        self.ratio = ratio; stage.soft = soft; stage.gpu.shadows(shadow); stage.bare = self.store.bare; stage.gpu.plain = self.store.bare; self.scene = None;
         self.fx.light = self.store.light; self.fx.slow = self.step > 1;
     }
     /// Steps the detail down when a computer can't keep up.
     fn pace(&mut self, stage: &mut Stage, real: f64) {
-        if real > 0.2 { return; }
+        if real > 0.5 { return; }
         self.spent += real; self.frames += 1;
-        if self.frames < 90 { return; }
+        if self.frames < 90 && self.spent < 3. { return; }
         let ms = self.spent / self.frames as f64 * 1000.;
         self.spent = 0.; self.frames = 0;
-        if ms < 21. || self.step > 3 || self.store.light { return; }
-        self.step += 1; self.store.pace = self.step; self.store.keep(); self.detail(stage);
+        if ms < 21. || self.store.bare { return; }
+        if self.step > 3 || self.store.light {
+            if ms < 28. { return; } // the scenery only stands still where nothing else helps
+            (self.store.light, self.store.bare, self.store.pace, self.step) = (true, true, 0, 0);
+            self.noted.push("Graphics are now lightest, to keep the game quick".into());
+        } else { self.step = (self.step + if ms > 50. { 2 } else { 1 }).min(4); self.store.pace = self.step; }
+        self.store.keep(); self.detail(stage);
     }
 
     // ---------- hints ----------
@@ -464,9 +474,9 @@ impl App {
     pub(crate) fn page(&self) -> Place { Place { k: self.u, x: 0., y: 0. } }
 
     pub fn frame(&mut self, stage: &mut Stage, w: u32, h: u32, mut input: Input, keys: &Keys, real: f64, target: &wgpu::TextureView) {
-        let real = real.min(0.05);
-        if std::mem::take(&mut self.new_detail) { self.step = 0; self.detail(stage); }
+        if std::mem::take(&mut self.new_detail) { self.step = 0; (self.spent, self.frames) = (0., 0); self.detail(stage); }
         self.pace(stage, real);
+        let real = real.min(0.05);
         let (wf, hf) = (w as f32, h as f32);
         self.u = if self.touch { self.density.min(wf / 340.).min(hf / 600.) } else { (wf / 1000.).min(hf / 720.).max(0.7) };
         // on a computer, a window that is much taller than wide gets a frame of colour above and below
@@ -507,7 +517,7 @@ impl App {
     /// The 3D picture, drawn less often when nothing is moving.
     fn scene(&mut self, stage: &mut Stage, real: f64) {
         let size = [self.area.w, self.area.h].map(|v| ((v * self.sharp()).round() as u32).max(8));
-        let key = [size[0], size[1], self.step, self.store.light as u32];
+        let key = [size[0], size[1], self.step, self.store.light as u32 + self.store.bare as u32];
         if self.scene.as_ref().is_none_or(|s| s.1 != key) {
             let t = crate::gpu::texture(&stage.gpu.device, size[0], size[1], stage.gpu.format, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
             let v = t.create_view(&Default::default());

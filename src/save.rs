@@ -44,12 +44,12 @@ pub struct Record { pub score: i64, pub n: i64 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Store {
-    pub best: BTreeMap<String, Best>, pub sfx: bool, pub music: bool, pub resume: Option<Resume>, pub all: bool, pub light: bool, pub marks: bool, pub full: bool, pub drop: usize, pub pace: u32,
+    pub best: BTreeMap<String, Best>, pub sfx: bool, pub music: bool, pub resume: Option<Resume>, pub all: bool, pub light: bool, /** with `light`: the lightest graphics */ pub bare: bool, pub marks: bool, pub full: bool, pub drop: usize, pub pace: u32,
     pub tips: BTreeMap<String, u32>, pub pick: BTreeMap<String, usize>, pub fails: BTreeMap<String, u32>, pub notes: Notebook, pub fresh: Vec<String>, pub mine: Vec<String>, pub run: Option<Run>, pub wild: Option<Record>, pub wild_g: usize, pub streak: Option<Streak>, pub advice: usize,
     #[serde(skip)] path: Option<PathBuf>,
 }
 impl Default for Store {
-    fn default() -> Store { Store { best: BTreeMap::new(), sfx: true, music: true, resume: None, all: false, light: false, marks: false, full: false, drop: 0, pace: 0, tips: BTreeMap::new(), pick: BTreeMap::new(), fails: BTreeMap::new(), notes: Notebook::default(), fresh: vec![], mine: vec![String::new(); SLOTS], run: None, wild: None, wild_g: 0, streak: None, advice: 0, path: None } }
+    fn default() -> Store { Store { best: BTreeMap::new(), sfx: true, music: true, resume: None, all: false, light: false, bare: false, marks: false, full: false, drop: 0, pace: 0, tips: BTreeMap::new(), pick: BTreeMap::new(), fails: BTreeMap::new(), notes: Notebook::default(), fresh: vec![], mine: vec![String::new(); SLOTS], run: None, wild: None, wild_g: 0, streak: None, advice: 0, path: None } }
 }
 
 /// Flowers needed to open a trial.

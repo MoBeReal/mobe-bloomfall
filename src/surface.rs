@@ -14,7 +14,8 @@ impl Surface {
         Surface { shade: Shade::Basic, skin: String::new(), paint: String::new(), tex: tex.into(), flat: false, leaf: false, sway: false, sky: false, aurora: false, fog: false, clear: true, add, zwrite: false, both: true, tone: false }
     }
 
-    pub fn code(&self) -> String {
+    /// The GPU code. `plain` is the version for slow graphics chips: no shadows, a simple sum in place of the reflected studio, and less noise.
+    pub fn code(&self, plain: bool) -> String {
         let (mut bend, mut color, mut light, mut gloss) = (String::new(), String::new(), String::new(), "");
         if self.sway { bend += "let k = sin(t * 1.4 + i.tint.a) + .4 * sin(t * 3.1 + i.tint.a * 2.); p.x += k * m.more.z * i.pos.y * i.pos.y * .02; p.z += k * m.more.z * .4 * i.pos.y;"; }
         if self.aurora { bend += "p.y += sin(i.pos.x * .009 * m.extra.x + t * .35 + m.extra.y * 2.) * 46. + sin(i.pos.x * .023 + t * .6) * 12.;"; }
@@ -78,22 +79,28 @@ impl Surface {
         color += c; light += l;
         if self.shade != Shade::Basic {
             let extra = std::mem::take(&mut light);
-            light = "out = m.glow.rgb; var shine_direct = vec3f(0.); var shine_around = vec3f(0.); var e = mix(f.ground.rgb, f.sky.rgb, N.y * .5 + .5); let key = select(1., shade(vW, N), (i.which.y & 1u) != 0u);".into();
-            light += if self.shade == Shade::Standard {
+            light = "out = m.glow.rgb; var shine_direct = vec3f(0.); var shine_around = vec3f(0.); var e = mix(f.ground.rgb, f.sky.rgb, N.y * .5 + .5); ".into();
+            light += if plain { "let key = 1.;" } else { "let key = select(1., shade(vW, N), (i.which.y & 1u) != 0u);" };
+            if self.shade == Shade::Standard {
                 gloss = "let h = normalize(dir + V); let a = rough * rough; let a2 = a * a; let nv = saturate(dot(N, V)); let nh = saturate(dot(N, h)); let vh = saturate(dot(V, h)); let q = nh * nh * (a2 - 1.) + 1.; let D = .3183099 * a2 / (q * q); let G = .5 / max(nl * sqrt(a2 + (1. - a2) * nv * nv) + nv * sqrt(a2 + (1. - a2) * nl * nl), 1e-6); let F = f0 + (1. - f0) * exp2((-5.55473 * vh - 6.98316) * vh); o.shine = e * D * G * F;";
-                "let grain = max(abs(dpdx(N)), abs(dpdy(N))); let rough = min(1., max(m.glow.a, .0525) + max(grain.x, max(grain.y, grain.z))); let f0 = mix(vec3f(.04), d, m.more.x); let dd = d * (1. - m.more.x);"
-            } else { "let rough = 1.; let f0 = vec3f(0.); let dd = d;" };
-            light += "let L1 = lit(f.key_dir.xyz, f.key.rgb * key, N, V, dd, f0, rough); let L2 = lit(f.rim_dir.xyz, f.rim.rgb, N, V, dd, f0, rough); let sv = f.spark_at.xyz - vW; let sd = length(sv); let near = saturate(1. - pow(sd / 260., 4.)); let L3 = lit(sv / sd, f.spark.rgb * near * near / max(pow(sd, 1.4), .01), N, V, dd, f0, rough);
-                shine_direct = L1.shine + L2.shine + L3.shine; out += L1.diffuse + L2.diffuse + L3.diffuse + e * dd * .3183099;";
+                light += if plain { "let rough = max(m.glow.a, .1);" } else { "let grain = max(abs(dpdx(N)), abs(dpdy(N))); let rough = min(1., max(m.glow.a, .0525) + max(grain.x, max(grain.y, grain.z)));" };
+                light += " let f0 = mix(vec3f(.04), d, m.more.x); let dd = d * (1. - m.more.x);"
+            } else { light += "let rough = 1.; let f0 = vec3f(0.); let dd = d;"; }
+            light += if plain { "let L1 = lit(f.key_dir.xyz, f.key.rgb, N, V, dd, f0, rough); shine_direct = L1.shine; out += L1.diffuse + (saturate(dot(N, f.rim_dir.xyz)) * f.rim.rgb + e) * dd * .3183099;" } else { "let L1 = lit(f.key_dir.xyz, f.key.rgb * key, N, V, dd, f0, rough); let L2 = lit(f.rim_dir.xyz, f.rim.rgb, N, V, dd, f0, rough); let sv = f.spark_at.xyz - vW; let sd = length(sv); let near = saturate(1. - pow(sd / 260., 4.)); let L3 = lit(sv / sd, f.spark.rgb * near * near / max(pow(sd, 1.4), .01), N, V, dd, f0, rough);
+                shine_direct = L1.shine + L2.shine + L3.shine; out += L1.diffuse + L2.diffuse + L3.diffuse + e * dd * .3183099;" };
             if self.shade == Shade::Standard {
                 light += "let nv = saturate(dot(N, V)); let r = rough * vec4f(-1., -.0275, -.572, .022) + vec4f(1., .0425, 1.04, -.04); let a4 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y; let fab = vec2f(-1.04, 1.04) * a4 + r.zw; let single = f0 * fab.x + fab.y; let ems = 1. - fab.x - fab.y; let multi = single * (f0 + (1. - f0) * .047619) / (1. - ems * (f0 + (1. - f0) * .047619)) * ems;
-                    let calm = studio(N, 6.) * f.more.y; let mirror = studio(normalize(mix(reflect(-V, N), N, rough * rough)), rough * 5.) * f.more.y; let both = single + multi; shine_around = mirror * single + multi * calm; out += dd * (1. - max(both.r, max(both.g, both.b))) * calm + shine_direct + shine_around;";
+                    ";
+                light += if plain { "let calm = calm_studio(N) * f.more.y; let mirror = calm_studio(normalize(mix(reflect(-V, N), N, rough * rough))) * f.more.y;" } else { "let calm = studio(N, 6.) * f.more.y; let mirror = studio(normalize(mix(reflect(-V, N), N, rough * rough)), rough * 5.) * f.more.y;" };
+                light += "let both = single + multi; shine_around = mirror * single + multi * calm; out += dd * (1. - max(both.r, max(both.g, both.b))) * calm + shine_direct + shine_around;";
             }
             light += &extra;
             // a thin bright edge on every rounded thing, like light wrapping round a clay model
             if self.shade == Shade::Standard { light += "let fr = 1. - saturate(dot(N, V)); out += f.edge.rgb * fr * fr * fr * (.45 + .55 * saturate(N.y + .35)) * m.more.y * (.35 + d);"; }
         }
-        include_str!("shaders/scene.wgsl").replace("//@bend", &bend).replace("//@color", &color).replace("//@light", &light).replace("//@gloss", gloss)
+        let base = include_str!("shaders/scene.wgsl");
+        let base = if plain { base.replace("fn n3(", "fn n3_full(").replace("//@plain", "fn n3(x: vec3f) -> f32 { return textureSampleLevel(noise, smooth_, (x.xy + x.z * vec2f(.73, .41)) / 64., 0.).r; }") } else { base.into() };
+        base.replace("//@bend", &bend).replace("//@color", &color).replace("//@light", &light).replace("//@gloss", gloss)
             .replace("//@flat", if self.flat { "N = normalize(cross(dpdx(vW), dpdy(vW))); if (dot(N, V) < 0.) { N = -N; }" } else { "" })
             .replace("//@tone", if self.tone { "" } else { "&& false" })
             .replace("//@fog", if self.fog { "let fd = smoothstep(f.fog.a, f.more.x, f.cam.z - vW.z); out = mix(out, select(f.fog.rgb, srgb(f.fog.rgb), f.size.z > .5), fd);" } else { "" })

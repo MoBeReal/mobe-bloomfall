@@ -334,7 +334,7 @@ impl App {
         }
         y += h;
         // ---- settings
-        let set = [format!("Sound {}", on(self.store.sfx)), format!("Music {}", on(self.store.music)), format!("Graphics {}", if self.store.light { "light" } else { "full" }), format!("Full screen {}", on(self.store.full)), format!("Coral rings {}", on(self.store.marks)), if self.store.all { "All levels open".into() } else { "Levels open in order".into() },
+        let set = [format!("Sound {}", on(self.store.sfx)), format!("Music {}", on(self.store.music)), format!("Graphics {}", if self.store.bare { "lightest" } else if self.store.light { "light" } else { "full" }), format!("Full screen {}", on(self.store.full)), format!("Coral rings {}", on(self.store.marks)), if self.store.all { "All levels open".into() } else { "Levels open in order".into() },
             match self.update.state() { State::Unknown => "Check for updates".into(), State::Checking => "Checking for updates".into(), State::Silent => "No answer, check again".into(), State::Newest => "Up to date".into(), State::New(r) | State::Fetching(r, _) | State::Fetched(r, _) | State::Failed(r, _) => format!("Update to {}", r.version) }, "Move progress".to_string(), "Quit".to_string()];
         let widths: Vec<f32> = set.iter().map(|s| self.ui.width(s, 17., Bold) + 40.).collect();
         let mut rows: Vec<(f32, Vec<usize>)> = vec![(-12., vec![])];
@@ -352,7 +352,7 @@ impl App {
         self.menu.tall = y - y0;
         match pressed {
             Some(0) => self.flip(false), Some(1) => self.flip(true),
-            Some(2) => { self.store.light = !self.store.light; self.store.pace = 0; self.store.keep(); self.new_detail = true; }
+            Some(2) => { (self.store.light, self.store.bare) = (!self.store.bare, self.store.light && !self.store.bare); self.store.pace = 0; self.store.keep(); self.new_detail = true; }
             Some(3) => wish = Some(Wish::FullScreen), Some(4) => { self.store.marks = !self.store.marks; self.store.keep(); }
             Some(5) => { self.store.all = !self.store.all; self.store.keep(); }
             Some(6) => if matches!(self.update.state(), State::New(_)) { self.tell_news(); } else { self.asked = true; self.update.look(true); },

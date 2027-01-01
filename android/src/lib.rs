@@ -160,7 +160,10 @@ impl Game {
             match surface(&r.instance, &window).and_then(|s| Pane::new(s, window.clone(), &r.adapter, &device)) { Ok(p) => r.pane = Some(p), Err(e) => { log::error!("{e}"); r.lost.store(true, Ordering::Relaxed); return; } }
         }
         let pane = r.pane.as_mut().unwrap();
-        let (w, h) = (pane.window.width().max(1) as u32, pane.window.height().max(1) as u32);
+        // the lightest graphics draw fewer dots than the screen has, and Android enlarges the picture
+        let (wide, high) = (pane.window.width().max(1) as f32, pane.window.height().max(1) as f32);
+        let k = (r.app.enough() / wide.min(high)).min(1.);
+        let (w, h) = (((wide * k).round() as u32).max(1), ((high * k).round() as u32).max(1));
         if (w, h) != (pane.config.width, pane.config.height) { (pane.config.width, pane.config.height) = (w, h); pane.surface.configure(&device, &pane.config); }
         let frame = match pane.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
@@ -169,14 +172,16 @@ impl Game {
             _ => { pane.surface.configure(&device, &pane.config); return; }
         };
         let look = self.java.look();
-        r.app.handheld(self.android.config().density().unwrap_or(420) as f32 / 160., look.safe);
+        r.app.handheld(self.android.config().density().unwrap_or(420) as f32 / 160. * k, look.safe.map(|v| v * k));
         r.app.calm = look.calm;
         if look.backs != self.backs { self.backs = look.backs; if !r.app.back() { self.java.leave(); } }
         r.app.sound.mend();
         let now = Instant::now();
         let real = self.last.map_or(0., |t| (now - t).as_secs_f64());
         self.last = Some(now);
-        r.app.frame(&mut r.stage, w, h, self.input.clone(), &self.keys, real, &frame.texture.create_view(&Default::default()));
+        let mut input = self.input.clone();
+        if input.mouse != AWAY { input.mouse = input.mouse.map(|v| v * k); }
+        r.app.frame(&mut r.stage, w, h, input, &self.keys, real, &frame.texture.create_view(&Default::default()));
         r.stage.gpu.queue.present(frame);
         let i = &mut self.input;
         if !i.down { i.mouse = AWAY; }

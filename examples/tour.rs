@@ -2,7 +2,7 @@
 //! cargo run --profile quick --example tour -- <width> <height> <folder> <step> ...
 //! Steps: wait:<seconds>  move:<x>,<y>  click:<x>,<y>  press:<x>,<y>  release  wheel:<n>  key:<space|esc|tab|left|right|undo>  open:<level id>  start  fire:<angle>  step:<seconds> (without drawing)
 //! touch:<screen density>[,<covered at the top>] (the phone version; click, press and move are then a finger)
-//! find:<event, such as Finale or Catch>  see:<event>  until:<fly|aim|won|lost|bloom>  drops:<n>  wake:<buds left>  shot:<name>  save:<file> (loads a save first)  speed
+//! find:<event, such as Finale or Catch>  see:<event>  until:<fly|aim|won|lost|bloom>  drops:<n>  wake:<buds left>  shot:<name>  save:<file> (loads a save first)  speed:<name>  slow:<milliseconds> (plays 400 frames that take this long)
 use bloomfall::{gpu::{save_png, texture, Gpu}, game::{PegKind, Phase}, play::{App, Key, Keys}, save::{Id, Store}, sound::Sound, stage::Stage, ui::Input};
 use wgpu::*;
 
@@ -48,7 +48,12 @@ fn main() {
             "drops" => app.game.as_mut().unwrap().drops = num() as i32,
             "wake" => { let n = num() as usize; let g = app.game.as_mut().unwrap(); let mut left = g.coral_left(); for p in &mut g.pegs { if p.kind == PegKind::Coral && !p.gone && left > n { p.gone = true; p.lit = true; left -= 1; } } }
             "until" => for i in 0..6000 { let g = app.g(); if match v { "fly" => g.phase == Phase::Fly, "aim" => g.phase == Phase::Aim, "won" => g.phase == Phase::Won, "lost" => g.phase == Phase::Lost, "done" => app.done_shown, _ => g.finale } { println!("{v} after {:.2} s", i as f64 * D); break; } app.advance(D); },
-            "speed" => { let t = std::time::Instant::now(); for _ in 0..20 { go(&mut app, &mut stage, plain(mouse, down), Keys::default()); } println!("{:?} a frame", t.elapsed() / 20); }
+            "speed" => { // the processor's share and the whole, with a processor drawing the picture too if there is no graphics card
+                let (mut cpu, mut all, mut n) = (0., 0., (0, 0));
+                for _ in 0..24 { let t = std::time::Instant::now(); app.frame(&mut stage, w, h, plain(mouse, down), &Keys::default(), D, &view); cpu += t.elapsed().as_secs_f64(); app.store.pace = 0; stage.gpu.device.poll(PollType::wait_indefinitely()).unwrap(); all += t.elapsed().as_secs_f64(); n.0 += stage.gpu.drawn.0; n.1 += stage.gpu.drawn.1; }
+                println!("{v}: {:.1} ms, of it {:.2} ms before drawing; {} pieces, {} triangles", all / 24. * 1e3, cpu / 24. * 1e3, n.0 / 24, n.1 / 24);
+            }
+            "slow" => { for _ in 0..400 { app.frame(&mut stage, w, h, plain(mouse, down), &Keys::default(), num() / 1e3, &view); stage.gpu.device.poll(PollType::wait_indefinitely()).unwrap(); } println!("light {}, lightest {}, pace {}", app.store.light, app.store.bare, app.store.pace); }
             "shot" => { go(&mut app, &mut stage, plain(mouse, down), Keys::default()); save_png(&stage.gpu, &out, &format!("{dir}/{v}.png")); }
             "save" => {}
             _ => panic!("what is {s}?"),

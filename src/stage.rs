@@ -63,6 +63,7 @@ pub struct Stage {
     ex: f32, ey: f32, r: Rng, motes: Vec<[f32; 5]>, crowd: Vec<[f32; 5]>, spots: Vec<[f32; 4]>,
     seen: Seen, droop: f32, reach: f32, sulk: f32, look: [f32; 2], posy: [f32; 7], bug: [f32; 3], freed: Option<f32>, wobbles: Vec<Wobble>, ribbons: Vec<Ribbon>, splash: Vec<Splash>, pulses: Vec<Hit>, jolt: Option<Hit>, crown: Option<(f32, f32, f64)>,
     odd: bool, fresh: bool, rest: [f32; 5], awake: f32, last_game: usize, glows: Vec<(Mat4, Vec3)>, shades: Vec<Mat4>, tail_bytes: Vec<u8>, pub soft: f32,
+    /** the lightest graphics: the scenery is painted once and kept */ pub bare: bool, /** what the kept scenery shows: garden, time of day, in play */ kept: Option<(usize, usize, bool)>,
 }
 
 /// Flat squares for glows, and strips for the ribbons of light behind the drops.
@@ -120,7 +121,7 @@ impl Stage {
         let mut r = Rng::new(77);
         let spots = (0..124).map(|_| { let (mut x, mut z); loop { x = (r.next() * 2. - 1.) * 158.; z = -58. + r.next() * 128.; if !((x / 172.).powi(2) + (z / 88.).powi(2) > 0.86 || (x > -120. && x < 118. && z > -40. && z < 47.)) { break; } } [x as f32, z as f32, 0.5 + (r.next() * 0.28) as f32, r.next() as f32] }).collect();
         Stage { gpu, actors, at, garden: None, waiting: None, flat, width: 1., height: 1., scale: 1., ox: 0., oy: 0., ex: 0., ey: 0., r: Rng::new(3), motes, crowd, spots, seen: Seen::default(), droop: 0., reach: 0., sulk: 0., look: [0.; 2], posy: [0.; 7], bug: [0.; 3], freed: None, wobbles: vec![Wobble::default(); 6], ribbons: (0..6).map(|_| Ribbon::default()).collect(), splash: vec![], pulses: vec![], jolt: None, crown: None,
-            odd: false, fresh: true, rest: [1e9; 5], awake: 1., last_game: 0, glows: vec![], shades: vec![], tail_bytes: vec![0; 6 * TAIL * 3 * STRIDE], soft: 0.5 }
+            odd: false, fresh: true, rest: [1e9; 5], awake: 1., last_game: 0, glows: vec![], shades: vec![], tail_bytes: vec![0; 6 * TAIL * 3 * STRIDE], soft: 0.5, bare: false, kept: None }
     }
 
     pub fn resize(&mut self, w: u32, h: u32) {
@@ -177,7 +178,13 @@ impl Stage {
         for p in self.gpu.shapes[ACTORS].paints.clone() { list.paint(p); }
         self.glows.clear(); self.shades.clear();
         let mut garden = self.garden.take().unwrap();
-        garden.draw(&mut list, &self.gpu, &self.seen, w.game.is_some() && self.edge() > 222.);
+        let bare = self.bare;
+        let scenery = (w.world, w.hour, w.game.is_some());
+        let repaint = bare && (self.fresh || self.kept != Some(scenery) || !self.gpu.has_scenery());
+        // the scenery goes into a list of its own when it is painted only now and then
+        let mut behind = List::default();
+        if repaint { behind.paint(Paint::plain(Vec3::ONE, 1.)); }
+        if !bare || repaint { garden.draw(if bare { &mut behind } else { &mut list }, &self.gpu, &self.seen, w.game.is_some() && self.edge() > 222.); }
 
         // camera
         let (c, sway) = match w.game { Some(_) => (w.cam, w.angle as f32 * 0.5), None => ([200., 350., 1.], w.tilt) };
@@ -187,6 +194,7 @@ impl Stage {
         let k = ease(0.06, w.dt);
         self.ex += (sway * -90. + (t * 0.23).sin() * 26. + (z - 1.) * 300. - self.ex) * k;
         self.ey += (95. + (t * 0.31).sin() * 10. + (z - 1.) * 60. - self.ey) * k;
+        if bare { (self.ex, self.ey) = (0., 95.); } // the kept scenery is seen from one place
         let d = D / z.powf(0.6);
         let cam = Vec3::new(cx + self.ex, cy + self.ey, d);
         let (ex, ey) = (self.ex, self.ey);
@@ -194,10 +202,10 @@ impl Stage {
 
         let edge = self.edge();
         let rim = garden.look().rim;
-        for m in self.motes.clone() {
+        if !bare { for m in self.motes.clone() {
             let y = if w.world == 5 { 370. - (m[1] + t * 34. + 320.) % 720. } else { (m[1] + t * 7. + 320.) % 700. - 330. };
             self.halo([(m[0] * 2. - 1.) * edge * 1.1 + (t * 0.6 + m[3]).sin() * 14., y, m[2]], m[4], if w.world == 3 { hex(0xffe08a) } else { rim }, 0.55 * (0.5 + 0.5 * (t * 1.6 + m[3]).sin()));
-        }
+        } }
         let mut spark = (Vec3::ZERO, Vec3::ZERO);
         if let Some(g) = w.game { self.field(&mut list, paints, w, g, t); if let Some(h) = w.hit { spark = (v(h.x, h.y, 34.).into(), hex(tone(h.kind).tip) * (1. - (w.clock - h.at) as f32 / 0.35).max(0.) * 900.); } }
         else { self.splash.clear(); self.pulses.clear(); self.title(&mut list, paints, w, t); }
@@ -233,6 +241,25 @@ impl Stage {
         self.awake += (want - self.awake) * ease(0.03, w.dt);
         let dusk = DUSK[w.hour];
         let mood = Mood { glow: 0.5 + pop * 0.3 + 1.5 * (-since * 1.3).exp() * (since * 6.).min(1.), wake: self.awake, hi: hi.into(), lo: low, sky: Vec4::new(dusk[0], dusk[1], dusk[2], dusk[3] * OPEN[w.world]) };
+        if bare {
+            // seen from the middle, without zoom: what the camera does later only moves the finished picture
+            let (hw0, hh0) = (self.width / 2. / self.scale, self.height / 2. / self.scale);
+            if repaint {
+                if w.game.is_some() { self.veil(&mut behind, w); }
+                let cam = Vec3::new(0., 95., D);
+                let window = |n: f32, f: f32| Mat4::from_cols(Vec4::new(D / hw0, 0., 0., 0.), Vec4::new(0., D / hh0, 0., 0.), Vec4::new(0., -95. / hh0, f / (n - f), -1.), Vec4::new(0., 0., n * f / (n - f), 0.)) * Mat4::from_translation(-cam);
+                let far = Eye { view: window(D - cut, 2400.), cam, ..far };
+                let near = Eye { view: window(60., D - cut), sharp: true, wet: true, ..far };
+                self.gpu.scenery(&mut behind, &far, &near, cut, &Mood { glow: 0.5, wake: 1., ..mood });
+                self.kept = Some(scenery);
+            }
+            let (w0, h0) = (hw / hw0, hh / hh0);
+            let part = [0.5 + cx / hw0 / 2. - w0 / 2., 0.5 - cy / hh0 / 2. - h0 / 2., w0, h0];
+            let light = 0.62 + 0.38 * self.awake.min(1.) + pop * 0.06 + 0.3 * (-since * 1.3).exp() * (since * 6.).min(1.);
+            self.gpu.quick(target, &mut list, &Eye { view: window(60., 2400.), spark: Vec3::ZERO, ..near }, part, [self.awake, light]);
+            self.fresh = false;
+            return;
+        }
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         self.gpu.paint(&mut enc, target, &mut list, &far, &near, cut, &mood, self.fresh || self.odd, reuse);
         self.gpu.queue.submit([enc.finish()]);
@@ -363,7 +390,7 @@ impl Stage {
         for s in strings { self.actors.nodes[self.at.string].scale.y = s.3 as f32; self.actor(list, paints, self.at.cord, place(v(s.0, s.1, -3.), [0., 0., s.2 as f32], all(1.))); }
         self.tails(list, w, g);
         // the garden bursts into flower when the last coral bud wakes
-        if let Some(b) = w.marks.bloom {
+        if let Some(b) = w.marks.bloom.filter(|_| !self.bare) {
             let (u0, e) = (since(b), self.edge() * 1.12);
             for (i, c) in self.crowd.clone().into_iter().enumerate() {
                 let k = spring((u0 - 0.25 - c[0].abs() * 1.1 - c[3]) / 0.75, 1.6) * c[2];
@@ -428,9 +455,7 @@ impl Stage {
             }
         }
         // a dark veil between the scenery and the buds, so that every piece stands out
-        let veil = list.paint(Paint::plain(Vec3::ONE, VEIL[w.hour]));
-        let dark = hex(WORLDS[w.world].1).lerp(hex(0x0a0f2c), 0.7);
-        list.put(&self.gpu, FLAT, 0, self.flat[6], &Item { at: place([0., 0., -20.], all(0.), [470., 2400., 1.]), tint: dark, own: 1., paint: veil, cast: false, recv: false, layer: 2, order: -1, ghost: false });
+        if !self.bare { self.veil(list, w); }
         self.snail(list, paints, w, g, t);
         self.gardener(list, paints, w, g, t);
         let bell = v(ORIGIN.0, ORIGIN.1, 0.);
@@ -455,9 +480,16 @@ impl Stage {
             if n.shown { n.scale = Vec3::splat(1. - (1. - k).powi(3) + (k * PI).sin() * 0.28); n.rot.z = (t * 2.2 + i as f32).sin() * 0.05 + (age.min(1.) * 14.).sin() * 0.16 * (-age * 3.).exp(); self.halo([p[0], p[1] + 70., -6.], 130. + 40. * (k * PI).sin(), hex(if i == 2 { 0xffd060 } else { 0xfff0c0 }), 0.5 * (-age * 0.9).exp()); }
             self.actor(list, paints, pot, place(p, all(0.), [1. + j, 1. - j, 1. + j]));
         } }
+        if self.bare { return; }
         // buds throw their shadows through a simple stand-in, which is never drawn itself
         let ball = &self.actors.nodes[self.actors.find("shade")];
         for m in &self.shades { list.put(&self.gpu, ACTORS, ball.mesh.unwrap(), 0, &Item { at: *m, tint: Vec3::ONE, own: 1., paint: 0, cast: true, recv: false, layer: 0, order: 0, ghost: true }); }
+    }
+
+    fn veil(&self, list: &mut List, w: &View) {
+        let veil = list.paint(Paint::plain(Vec3::ONE, VEIL[w.hour]));
+        let dark = hex(WORLDS[w.world].1).lerp(hex(0x0a0f2c), 0.7);
+        list.put(&self.gpu, FLAT, 0, self.flat[6], &Item { at: place([0., 0., -20.], all(0.), [470., 2400., 1.]), tint: dark, own: 1., paint: veil, cast: false, recv: false, layer: 2, order: -1, ghost: false });
     }
 
     fn snail(&mut self, list: &mut List, paints: u32, w: &View, g: &Game, t: f32) {

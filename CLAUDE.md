@@ -21,6 +21,7 @@ The `quick` profile is for trying things out: much faster to build, still fast t
 - Everything is embedded in the `.exe`.
 - The picture is made offscreen, then the menus go on top. Vulkan first, then DirectX 12. Set `WGPU_BACKEND=dx12` or `vulkan` to force one.
 - `VEIL` in `stage.rs` is the dark plane behind the pieces that makes them stand out; `web/gl.js` has the same one. Keep the two versions matched.
+- Graphics has three choices. Lightest (`Store::bare`, `Stage::bare`) paints the scenery once (`Gpu::scenery`) and then draws only the pieces with simpler GPU code (`Surface::code(true)`, `Gpu::quick`). It turns itself on where the game stays below 36 pictures a second. The browser version doesn't have it.
 - `App::handheld` switches the game to its phone version (`touch`): page sizes follow the screen's density, menus follow the finger, and hints say tap instead of click. In `examples/tour.rs` the step `touch:1.83,70` does the same, so phone screens can be checked without a phone. Write new hints with "click"; `hint` in `play.rs` translates.
 - When no finger is down, the mouse is at (-10000, -10000).
 - On Android the drawing surface goes away whenever the app leaves the screen; everything else on the graphics chip stays.

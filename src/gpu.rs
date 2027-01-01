@@ -52,13 +52,17 @@ pub struct Item { pub at: Mat4, pub tint: Vec3, pub own: f32, pub paint: u32, pu
 
 pub struct Shape { vertices: Buffer, indices: Buffer, pub meshes: Vec<(u32, u32, i32, Vec3, f32)>, pub surfaces: Vec<usize>, pub paints: Vec<Paint> }
 
+/// How a surface is drawn: softly behind the field, sharp, or sharp with the least work.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Way { Soft, Sharp, Plain }
+
 pub struct Gpu {
     pub device: Device, pub queue: Queue, pub format: TextureFormat,
-    pub shapes: Vec<Shape>, surfaces: Vec<Surface>, pipes: HashMap<(usize, bool, bool), RenderPipeline>, shades: [RenderPipeline; 3],
+    pub shapes: Vec<Shape>, surfaces: Vec<Surface>, pipes: HashMap<(usize, Way, bool), RenderPipeline>, shades: [RenderPipeline; 3],
     layout: PipelineLayout, group1: BindGroupLayout, eyes: [Buffer; 4], eye_groups: Vec<BindGroup>, paints: Buffer, copies: Buffer, room_for: usize,
     shadow_map: TextureView, compare: Sampler, linear: Sampler, blank: TextureView, near_group: BindGroup, far_group: BindGroup,
-    post_layout: BindGroupLayout, post: [RenderPipeline; 4], post_uniforms: [Buffer; 4], screens: Option<Screens>, /** finished GPU programs, and the file that keeps them */ kept: Option<(PipelineCache, std::path::PathBuf)>,
-    pub shadow_size: u32, pub width: u32, pub height: u32, pub drawn: (u32, u32),
+    post_layout: BindGroupLayout, post: [RenderPipeline; 5], post_uniforms: [Buffer; 5], screens: Option<Screens>, /** the scenery as a finished picture, for the lightest graphics */ scenery: Option<(TextureView, BindGroup)>, /** also build the programs for the least work */ pub plain: bool, /** finished GPU programs, and the file that keeps them */ kept: Option<(PipelineCache, std::path::PathBuf)>,
+    pub shadow_size: u32, /** there are no shadows, and their map is already empty */ unshaded: bool, pub width: u32, pub height: u32, pub drawn: (u32, u32),
 }
 struct Screens { far_ms: TextureView, far_depth: TextureView, far: TextureView, soft: TextureView, mid: TextureView, g1: TextureView, g2: TextureView, near_ms: TextureView, near_depth: TextureView, groups: [BindGroup; 5] }
 
@@ -112,7 +116,7 @@ impl Gpu {
         let post_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor { label: None, entries: &[entry(0, ShaderStages::FRAGMENT, buffer(BufferBindingType::Uniform)), entry(1, ShaderStages::FRAGMENT, sampled(false)), entry(2, ShaderStages::FRAGMENT, sampled(false)), entry(3, ShaderStages::FRAGMENT, BindingType::Sampler(SamplerBindingType::Filtering))] });
         let module = device.create_shader_module(ShaderModuleDescriptor { label: Some("post"), source: ShaderSource::Wgsl(include_str!("shaders/post.wgsl").into()) });
         let pl = device.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&post_layout)], immediate_size: 0 });
-        let post = [("blur", HDR, 1), ("bright", HDR, 1), ("wide", HDR, 1), ("show", format, 4)].map(|(name, format, count)| device.create_render_pipeline(&RenderPipelineDescriptor { label: Some(name), layout: Some(&pl), vertex: VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] }, primitive: Default::default(),
+        let post = [("blur", HDR, 1), ("bright", HDR, 1), ("wide", HDR, 1), ("show", format, 4), ("lay", format, 4)].map(|(name, format, count)| device.create_render_pipeline(&RenderPipelineDescriptor { label: Some(name), layout: Some(&pl), vertex: VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] }, primitive: Default::default(),
             depth_stencil: (count == 4).then(|| DepthStencilState { format: DEPTH, depth_write_enabled: Some(false), depth_compare: Some(CompareFunction::Always), stencil: Default::default(), bias: Default::default() }), multisample: MultisampleState { count, ..Default::default() },
             fragment: Some(FragmentState { module: &module, entry_point: Some(name), compilation_options: Default::default(), targets: &[Some(format.into())] }), multiview_mask: None, cache: None }));
         let post_uniforms = std::array::from_fn(|_| uniform(&device, 64));
@@ -120,14 +124,14 @@ impl Gpu {
         let shadow_map = texture(&device, 1, 1, DEPTH, 1, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
         let near_group = lights(&device, &group1, &shadow_map, &compare, &blank);
         let far_group = near_group.clone();
-        let mut g = Gpu { device, queue, format, shapes: vec![], surfaces: vec![], pipes: HashMap::new(), shades, layout, group1, eyes, eye_groups, paints, copies, room_for, shadow_map, compare, linear, blank, near_group, far_group, post_layout, post, post_uniforms, screens: None, kept, shadow_size: 0, width: 0, height: 0, drawn: (0, 0) };
+        let mut g = Gpu { device, queue, format, shapes: vec![], surfaces: vec![], pipes: HashMap::new(), shades, layout, group1, eyes, eye_groups, paints, copies, room_for, shadow_map, compare, linear, blank, near_group, far_group, post_layout, post, post_uniforms, screens: None, scenery: None, plain: false, kept, shadow_size: 0, unshaded: false, width: 0, height: 0, drawn: (0, 0) };
         g.shadows(2048);
         g
     }
 
     pub fn shadows(&mut self, size: u32) {
         if size == self.shadow_size { return; }
-        self.shadow_size = size;
+        self.shadow_size = size; self.unshaded = false;
         self.shadow_map = texture(&self.device, size, size, DEPTH, 1, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
         self.regroup();
     }
@@ -147,6 +151,7 @@ impl Gpu {
         let u = &self.post_uniforms;
         let groups = [group(&u[0], &far, &self.blank), group(&u[0], &mid, &self.blank), group(&u[1], &soft, &self.blank), group(&u[2], &g1, &self.blank), group(&u[3], &soft, &g2)];
         for (i, k) in [(0, 1.), (1, 1.), (2, 4.)] { self.queue.write_buffer(&u[i], 0, bytemuck::cast_slice(&[k / a as f32, k / b as f32])); }
+        self.scenery = None;
         self.screens = Some(Screens { far_ms: make(a, b, HDR, 4), far_depth: make(a, b, DEPTH, 4), near_ms: make(w, h, self.format, 4), near_depth: make(w, h, DEPTH, 4), far, soft, mid, g1, g2, groups });
         self.regroup();
     }
@@ -165,9 +170,9 @@ impl Gpu {
     /// Builds the GPU programs that are still missing, several at a time.
     pub fn prepare(&mut self) {
         let mut want = vec![];
-        for (i, s) in self.surfaces.iter().enumerate() { for sharp in [false, true] { for mirrored in [false, true] {
-            if mirrored && s.both || !sharp && !s.tone || self.pipes.contains_key(&(i, sharp, mirrored)) { continue; }
-            want.push((i, sharp, mirrored));
+        for (i, s) in self.surfaces.iter().enumerate() { for way in [Way::Soft, Way::Sharp, Way::Plain] { for mirrored in [false, true] {
+            if mirrored && s.both || way == Way::Soft && !s.tone || way == Way::Plain && !self.plain || self.pipes.contains_key(&(i, way, mirrored)) { continue; }
+            want.push((i, way, mirrored));
         } } }
         if want.is_empty() { return; }
         let ids: Vec<usize> = { let mut v: Vec<usize> = want.iter().map(|w| w.0).collect(); v.dedup(); v };
@@ -176,8 +181,12 @@ impl Gpu {
         std::thread::scope(|scope| for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 12) {
             scope.spawn(|| while let Some(&id) = ids.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
                 let s = &self.surfaces[id];
-                let module = self.device.create_shader_module(ShaderModuleDescriptor { label: Some(&format!("{s:?}")), source: ShaderSource::Wgsl(s.code().into()) });
-                for &(_, sharp, mirrored) in want.iter().filter(|w| w.0 == id) { let p = self.pipe(s, &module, sharp, mirrored); done.lock().unwrap().push(((id, sharp, mirrored), p)); }
+                for plain in [false, true] {
+                    let mine: Vec<_> = want.iter().filter(|w| w.0 == id && (w.1 == Way::Plain) == plain).collect();
+                    if mine.is_empty() { continue; }
+                    let module = self.device.create_shader_module(ShaderModuleDescriptor { label: Some(&format!("{s:?}")), source: ShaderSource::Wgsl(s.code(plain).into()) });
+                    for &&(_, way, mirrored) in &mine { let p = self.pipe(s, &module, way != Way::Soft, mirrored); done.lock().unwrap().push(((id, way, mirrored), p)); }
+                }
             });
         });
         self.pipes.extend(done.into_inner().unwrap());
@@ -199,7 +208,7 @@ impl Gpu {
         v.extend(e.view.to_cols_array()); v.extend(e.shadow.to_cols_array());
         let mut p = |a: Vec3, w: f32| v.extend([a.x, a.y, a.z, w]);
         p(e.cam, e.time); p(Vec3::new(e.size[0], e.size[1], e.sharp as u8 as f32), e.wet as u8 as f32); p(e.sky, 0.); p(e.ground, 0.); p(e.key_at.normalize(), 0.); p(e.key, 0.); p(e.rim_at.normalize(), 0.); p(e.rim, 0.); p(e.spark_at, 0.); p(e.spark, 0.);
-        p(e.fog, e.fog_from); p(Vec3::new(e.fog_to, e.room, 1. / self.shadow_size as f32), 0.); p(e.edge, 0.);
+        p(e.fog, e.fog_from); p(Vec3::new(e.fog_to, e.room, 1. / self.shadow_size.max(1) as f32), 0.); p(e.edge, 0.);
         self.queue.write_buffer(&self.eyes[slot], 0, bytemuck::cast_slice(&v));
     }
 
@@ -212,7 +221,8 @@ impl Gpu {
     }
 
     /// One pass over the list. `cut` is where the soft scenery ends and the sharp field begins.
-    fn draw(&mut self, pass: &mut RenderPass, list: &List, sharp: bool, cut: f32) {
+    fn draw(&mut self, pass: &mut RenderPass, list: &List, way: Way, cut: f32) {
+        let sharp = way != Way::Soft;
         let mut order: Vec<usize> = (0..list.batches.len()).filter(|&i| { let b = &list.batches[i]; b.key.surface != usize::MAX && if sharp { b.key.layer != 1 && b.near > cut } else { b.key.layer != 2 && b.far < cut } }).collect();
         let clear = |b: &Batch| self.surfaces[b.key.surface].clear;
         order.sort_by(|&x, &y| { let (a, b) = (&list.batches[x], &list.batches[y]); clear(a).cmp(&clear(b)).then(a.key.order.cmp(&b.key.order)).then(if clear(a) { a.depth.total_cmp(&b.depth) } else { b.depth.total_cmp(&a.depth) }) });
@@ -220,7 +230,7 @@ impl Gpu {
         let (mut pipe, mut shape) = (None, usize::MAX);
         for i in order {
             let b = &list.batches[i];
-            let k = (b.key.surface, sharp, b.key.mirrored && !self.surfaces[b.key.surface].both);
+            let k = (b.key.surface, way, b.key.mirrored && !self.surfaces[b.key.surface].both);
             let Some(p) = self.pipes.get(&k) else { continue };
             if pipe != Some(k) { pass.set_pipeline(p); pipe = Some(k); }
             let s = &self.shapes[b.key.shape];
@@ -237,11 +247,12 @@ impl Gpu {
         self.prepare(); self.upload(list); self.look(0, far); self.look(1, near);
         self.drawn = (0, 0);
         self.queue.write_buffer(&self.post_uniforms[3], 0, bytemuck::cast_slice(&[0., 0., mood.glow, mood.wake, mood.hi.x, mood.hi.y, mood.hi.z, 0., mood.lo.x, mood.lo.y, mood.lo.z, 0., mood.sky.x, mood.sky.y, mood.sky.z, mood.sky.w]));
-        if shadow {
+        if shadow && !self.unshaded {
+            self.unshaded = self.shadow_size == 0;
             let view = self.shadow_map.clone();
             let mut p = enc.begin_render_pass(&RenderPassDescriptor { label: Some("shadow"), color_attachments: &[], depth_stencil_attachment: Some(depth(&view, true)), ..Default::default() });
             p.set_bind_group(0, &self.eye_groups[0], &[]); p.set_vertex_buffer(1, self.copies.slice(..));
-            for b in list.batches.iter().filter(|b| b.key.cast) {
+            for b in list.batches.iter().filter(|b| b.key.cast && self.shadow_size > 0) {
                 let both = b.key.surface != usize::MAX && self.surfaces[b.key.surface].both;
                 let s = &self.shapes[b.key.shape]; let m = s.meshes[b.key.mesh];
                 p.set_pipeline(&self.shades[if both { 2 } else { b.key.mirrored as usize }]); p.set_vertex_buffer(0, s.vertices.slice(..)); p.set_index_buffer(s.indices.slice(..), IndexFormat::Uint32);
@@ -251,7 +262,7 @@ impl Gpu {
         let s = self.screens.take().expect("resize first");
         if !reuse {
             { let mut p = enc.begin_render_pass(&RenderPassDescriptor { label: Some("far"), color_attachments: &[Some(RenderPassColorAttachment { view: &s.far_ms, depth_slice: None, resolve_target: Some(&s.far), ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Discard } })], depth_stencil_attachment: Some(depth(&s.far_depth, false)), ..Default::default() });
-              p.set_bind_group(0, &self.eye_groups[0], &[]); let g = self.far_group.clone(); p.set_bind_group(1, &g, &[]); self.draw(&mut p, list, false, cut); }
+              p.set_bind_group(0, &self.eye_groups[0], &[]); let g = self.far_group.clone(); p.set_bind_group(1, &g, &[]); self.draw(&mut p, list, Way::Soft, cut); }
             for (pipe, group, to) in [(0, 0, &s.mid), (0, 1, &s.soft), (1, 2, &s.g1), (2, 3, &s.g2)] {
                 let mut p = enc.begin_render_pass(&RenderPassDescriptor { label: Some("soften"), color_attachments: &[Some(RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Store } })], ..Default::default() });
                 p.set_pipeline(&self.post[pipe]); p.set_bind_group(0, &s.groups[group], &[]); p.draw(0..3, 0..1);
@@ -259,8 +270,33 @@ impl Gpu {
         }
         { let mut p = enc.begin_render_pass(&RenderPassDescriptor { label: Some("near"), color_attachments: &[Some(RenderPassColorAttachment { view: &s.near_ms, depth_slice: None, resolve_target: Some(target), ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Discard } })], depth_stencil_attachment: Some(depth(&s.near_depth, false)), ..Default::default() });
           p.set_pipeline(&self.post[3]); p.set_bind_group(0, &s.groups[4], &[]); p.draw(0..3, 0..1);
-          p.set_bind_group(0, &self.eye_groups[1], &[]); let g = self.near_group.clone(); p.set_bind_group(1, &g, &[]); self.draw(&mut p, list, true, cut); }
+          p.set_bind_group(0, &self.eye_groups[1], &[]); let g = self.near_group.clone(); p.set_bind_group(1, &g, &[]); self.draw(&mut p, list, Way::Sharp, cut); }
         self.screens = Some(s);
+    }
+
+    /// Whether the scenery has been painted since the picture last changed its size.
+    pub fn has_scenery(&self) -> bool { self.scenery.is_some() }
+    /// Paints the scenery once, with all its light and shadow, for `quick` to lay behind the pieces.
+    pub fn scenery(&mut self, list: &mut List, far: &Eye, near: &Eye, cut: f32, mood: &Mood) {
+        let view = texture(&self.device, self.width, self.height, self.format, 1, TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.paint(&mut enc, &view, list, far, near, cut, mood, true, false);
+        self.queue.submit([enc.finish()]);
+        let group = self.device.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.post_layout, entries: &[BindGroupEntry { binding: 0, resource: self.post_uniforms[4].as_entire_binding() }, BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&view) }, BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&self.blank) }, BindGroupEntry { binding: 3, resource: BindingResource::Sampler(&self.linear) }] });
+        self.scenery = Some((view, group));
+    }
+    /// The lightest way to draw: the finished scenery, then the pieces with simple light. `part` is the piece of the scenery that shows (left, top, width, height), `wake` its colour and light.
+    pub fn quick(&mut self, target: &TextureView, list: &mut List, eye: &Eye, part: [f32; 4], wake: [f32; 2]) {
+        self.prepare(); self.upload(list); self.look(1, eye);
+        self.drawn = (0, 0);
+        self.queue.write_buffer(&self.post_uniforms[4], 0, bytemuck::cast_slice(&[part[0], part[1], part[2], part[3], wake[0], wake[1], 0., 0.]));
+        let (s, back) = (self.screens.take().expect("resize first"), self.scenery.take().expect("scenery first"));
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        { let mut p = enc.begin_render_pass(&RenderPassDescriptor { label: Some("quick"), color_attachments: &[Some(RenderPassColorAttachment { view: &s.near_ms, depth_slice: None, resolve_target: Some(target), ops: Operations { load: LoadOp::Clear(Color::BLACK), store: StoreOp::Discard } })], depth_stencil_attachment: Some(depth(&s.near_depth, false)), ..Default::default() });
+          p.set_pipeline(&self.post[4]); p.set_bind_group(0, &back.1, &[]); p.draw(0..3, 0..1);
+          p.set_bind_group(0, &self.eye_groups[1], &[]); let g = self.near_group.clone(); p.set_bind_group(1, &g, &[]); self.draw(&mut p, list, Way::Plain, f32::MIN); }
+        self.queue.submit([enc.finish()]);
+        (self.screens, self.scenery) = (Some(s), Some(back));
     }
 
     /// A small picture on its own, on a clear background (the gardeners' portraits).
@@ -270,7 +306,7 @@ impl Gpu {
         let (ms, dep) = (texture(&self.device, size, size, self.format, 4, TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default()), texture(&self.device, size, size, DEPTH, 4, TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default()));
         let mut enc = self.device.create_command_encoder(&Default::default());
         { let mut p = enc.begin_render_pass(&RenderPassDescriptor { label: Some("still"), color_attachments: &[Some(RenderPassColorAttachment { view: &ms, depth_slice: None, resolve_target: Some(&t.create_view(&Default::default())), ops: Operations { load: LoadOp::Clear(Color::TRANSPARENT), store: StoreOp::Discard } })], depth_stencil_attachment: Some(depth(&dep, false)), ..Default::default() });
-          p.set_bind_group(0, &self.eye_groups[2], &[]); let g = self.far_group.clone(); p.set_bind_group(1, &g, &[]); self.draw(&mut p, list, true, f32::MIN); }
+          p.set_bind_group(0, &self.eye_groups[2], &[]); let g = self.far_group.clone(); p.set_bind_group(1, &g, &[]); self.draw(&mut p, list, Way::Sharp, f32::MIN); }
         self.queue.submit([enc.finish()]);
         t
     }

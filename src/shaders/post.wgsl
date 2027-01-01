@@ -16,6 +16,11 @@ fn neutral(x: vec3f) -> vec3f {
   let peak = max(c.r, max(c.g, c.b)); if (peak < .76) { return c; }
   let d = .24; let top = 1. - d * d / (peak + d - .76); return mix(vec3f(top), c * top / peak, 1. / (.15 * (peak - top) + 1.));
 }
+// The lightest graphics: the finished picture of the scenery, moved with the camera (px, glow, wake) and waking up with the garden (hi).
+@fragment fn lay(i: Out) -> @location(0) vec4f {
+  let c = textureSampleLevel(a, s, i.u * vec2f(p.glow, p.wake) + p.px, 0.).rgb;
+  return vec4f(mix(vec3f(dot(c, vec3f(.25, .62, .13))) * vec3f(.95, .97, 1.04), c, p.hi.x) * p.hi.y, 1.);
+}
 @fragment fn show(i: Out) -> @location(0) vec4f {
   let grey = vec3f(.25, .62, .13); let shade = vec3f(.2541, .2384, .4793);
   var c = textureSampleLevel(a, s, i.u, 0.).rgb + textureSampleLevel(b, s, i.u, 0.).rgb * p.glow; c = mix(c, c * shade, smoothstep(.28, .78, length((i.u - .5) * vec2f(1.05, .95))) * .6);

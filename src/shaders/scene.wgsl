@@ -49,6 +49,9 @@ fn n3(x: vec3f) -> f32 {
   let i = floor(x); var u = fract(x); u = u * u * (3. - 2. * u); let e = vec2f(0., 1.);
   return mix(mix(mix(h3(i), h3(i + e.yxx), u.x), mix(h3(i + e.xyx), h3(i + e.yyx), u.x), u.y), mix(mix(h3(i + e.xxy), h3(i + e.yxy), u.x), mix(h3(i + e.xyy), h3(i + e.yyy), u.x), u.y), u.z);
 }
+//@plain
+// the light of the studio from each side, as a simple sum that comes close to its blurriest picture
+fn calm_studio(d: vec3f) -> vec3f { return max(vec3f(0.), vec3f(.522, .547, .573) - .016 * d.x + vec3f(.396, .381, .364) * d.y + .08 * d.z); }
 // the studio the clay reflects: seven pictures of it stacked in one, each blurrier than the last
 fn studio(d: vec3f, blur: f32) -> vec3f {
   let u = atan2(d.z, d.x) * .1591549 + .5; let v = clamp(acos(clamp(d.y, -1., 1.)) * .3183099, .004, .996); let k = min(floor(blur), 5.);

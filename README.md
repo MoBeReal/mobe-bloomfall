@@ -10,7 +10,7 @@ Drop the dew and wake every coral bud. A 3D peg-shooter in 11 gardens, for Windo
 
 **Android:** open the `Bloomfall-…-android.apk` from the same page. Android asks once to allow installing apps from your browser. You need Android 9 or later, a 64-bit phone and Vulkan graphics.
 
-If the game runs slowly, turn on *Light graphics* at the bottom of the menu.
+If the game runs slowly, tap *Graphics* at the bottom of the menu until it says *lightest*.
 
 ## The game
 
